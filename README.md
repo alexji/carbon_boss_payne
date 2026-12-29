@@ -9,7 +9,7 @@ is several times larger than `cfe_err`. Read [Accuracy](#accuracy) before using 
 
 ## Install
 
-    pip install "git+https://github.com/alexji/carbon_payne.git"
+    pip install "git+https://github.com/alexji/carbon_boss_payne.git"
 
 The repository is private, so git needs your GitHub credentials. Python >= 3.9. On old systems (glibc 2.17, e.g.
 CentOS 7) the newest jax has no wheels; these versions work with Python 3.12
