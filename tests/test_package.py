@@ -99,7 +99,7 @@ def test_fit_recovers_and_compiles_once(files):
         assert r["converged"] and 0.8 < r["chi2"] / r["dof"] < 1.2 and abs(r["rv"] - 80) < 6
         pulls.append((r["cfe"] - TRUTH[4]) / r["cfe_err"])
     assert np.abs(np.mean(pulls)) < 1.5 and np.abs(pulls).max() < 4 and r["cfe_err"] < 0.3
-    assert f.ncompile == 1
+    assert f.ncompile == 2                     # one shape for the coarse scan, one for the refinement
     w, d, m = f.best_model(star(e, TRUTH, seed=5), r, 75.)
     assert len(w) == len(d) == len(m) and np.nanstd(d - m) < 0.05
 
@@ -107,6 +107,8 @@ def test_fit_recovers_and_compiles_once(files):
 def test_ceiling_flag(files):
     e = Emulator(files / "multi.npz")
     assert e.cfe_ceiling(-0.2) == 1.0 and e.cfe_ceiling(-2.2) == 2.2 and e.cfe_ceiling(-3.9) == 3.0
+    d = dict(np.load(files / "multi.npz")); d["cfe_ceiling"] = "v2"; np.savez(files / "v2.npz", **d); v2 = Emulator(files / "v2.npz")
+    assert v2.cfe_ceiling(-0.2) == 2.0 and v2.cfe_ceiling(-2.2) == 2.2 and v2.cfe_ceiling(-3.9) == 3.0
     f = Fitter(e); lab, err = [5000., 2.0, -1.0, 0.3], [50., 0.1, 0.05, 0.05]
     assert f.fit(star(e, [5000., 2.0, -1.0, 0.3, 2.0, 0.]), lab, err, rv=80.)["extrapolated"]
     assert not f.fit(star(e, [5000., 2.0, -1.0, 0.3, 0.0, 0.]), lab, err, rv=80.)["extrapolated"]
@@ -156,3 +158,15 @@ def test_real_model_fit():
     e = Emulator(); f = Fitter(e); truth = [4800., 1.8, -2.3, 0.35, 1.0, 0.0]
     r = f.fit(star(e, truth, rv=-60.), [4880., 1.9, -2.2, 0.3], [80., 0.15, 0.1, 0.05], rv=-55.)
     assert abs(r["cfe"] - 1.0) < max(0.15, 4 * r["cfe_err"]) and abs(r["rv"] + 60) < 5 and tuple(LABELS)[4] == "CFe"
+
+
+def test_coarse_model_and_derivatives(files):
+    """The smoothed, wide-pixel model used by the fitter equals the full one, and its derivatives equal differences."""
+    e = Emulator(files / "one.npz"); f = Fitter(e); w = 10 ** np.arange(np.log10(4010.), np.log10(5740.), 1e-4); s = np.full(len(w), 50.)
+    p = np.array([5000., 2.0, -2.0, 0.3, 0.2, 80.]); cfe = np.array([0.8]); model = lambda q: np.asarray(f._model(f.emu.nets, q[None], cfe, w, s)[0][0])
+    full = np.asarray(e.observe(e(np.array(TRUTH)), w, 80., s, e.half_width(130.)))
+    assert len(f.emu.wave) < len(e.wave) / 2 and np.abs(model(p) - full).max() < 1e-4
+    d = np.asarray(f._model(f.emu.nets, p[None], cfe, w, s)[1][0])
+    for j, h in enumerate((20., 0.05, 0.03, 0.02, 0.05, 2.)):
+        q = np.eye(6)[j] * h; num = (model(p + q) - model(p - q)) / (2 * h)
+        assert np.abs(num - d[j]).max() < 0.03 * np.abs(num).max() + 1e-6

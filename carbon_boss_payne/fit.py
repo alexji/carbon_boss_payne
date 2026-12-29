@@ -8,7 +8,7 @@ gradient fit would miss.
 import numpy as np
 import jax
 import jax.numpy as jnp
-from .model import C_KMS
+from .model import C_KMS, FWHM
 
 NUIS = np.array([0, 1, 2, 3, 5])             # all labels but [C/Fe]
 STEP = np.array([100., 0.2, 0.1, 0.1, 0.3, 10.])   # parameter units used by the optimizer (last = RV km/s)
@@ -19,11 +19,17 @@ SKY_MASK = ((5570., 5590.),)                 # observed frame
 
 
 class Fitter:
-    def __init__(self, emulator, wrange=(4000., 5750.), mask=CN_MASK, sky=SKY_MASK, order=8, cfe=None,
-                 model_err=0.005, niter=20, ba_prior=(0.0, 0.7), sigma_v_max=130.):
+    def __init__(self, emulator, wrange=(4000., 5750.), mask=CN_MASK, sky=SKY_MASK, order=16, cfe=None,
+                 model_err=0.005, niter=20, ba_prior=(0.0, 0.7), sigma_v_max=130., sigma_v_min=45.):
         self.wrange, self.mask, self.sky = tuple(wrange), tuple(mask), tuple(sky)
         # 1% margin = 3000 km/s for the Doppler shift and the LSF wings
-        self.emu = emulator = emulator.restrict(wrange[0] * 0.99, wrange[1] * 1.01)
+        emulator = emulator.restrict(wrange[0] * 0.99, wrange[1] * 1.01)
+        # Smooth the model part of the way to the instrumental resolution and use wider pixels: same result, less work.
+        # The rest of the LSF keeps a sigma of at least one wide pixel, which samples it accurately.
+        f = int(sigma_v_min / np.sqrt(2) / C_KMS / emulator.dln); s = np.sqrt(sigma_v_min ** 2 - (f * emulator.dln * C_KMS) ** 2)
+        if f > 1 and s > 1.2 * C_KMS / emulator.R / FWHM:
+            emulator = emulator.coarsen(f, s)
+        self.emu = emulator; self.sigma_v_min = sigma_v_min
         self.order, self.model_err, self.niter, self.ba_prior = order, model_err, niter, ba_prior
         lo, hi = emulator.lo[4], emulator.hi[4]
         self.cfe = np.linspace(lo, hi, int(np.ceil((hi - lo) / 0.2 - 1e-6)) + 1) if cfe is None else np.asarray(cfe, float)
@@ -36,15 +42,17 @@ class Fitter:
         self._profile = jax.jit(self._all)
 
     # --- core -----------------------------------------------------------------------------------------------------
-    def _all(self, nets, cfe, q0, *a):
-        self.ncompile += 1                   # Python side effect: runs only when JAX traces, i.e. compiles
-        return jax.vmap(lambda c, q: self._one(nets, c, q, *a))(cfe, q0)
-
     def _model(self, nets, p, cfe, wave, sigv):
+        """Spectra (n, npix) for n parameter sets p = (Teff, logg, FeH, aFe, BaFe, rv), and derivatives (n, 6, npix)."""
         # keep labels inside the training box: outside it the network extrapolates
-        lab = jnp.clip(p[:5], self.emu.lo[NUIS], self.emu.hi[NUIS])
-        lab = jnp.stack([lab[0], lab[1], lab[2], lab[3], cfe, lab[4]])
-        return self.emu.observe(self.emu.evaluate(nets, lab), wave, p[5], sigv, self.nhalf)
+        lab = jnp.clip(p[:, :5], self.emu.lo[NUIS], self.emu.hi[NUIS])
+        flux, dflux = self.emu.evaluate_jac(nets, jnp.insert(lab, 4, cfe, axis=1))
+
+        def observe(f, df, rv):
+            k, w, dw = self.emu._kernel(wave, rv, sigv, self.nhalf); f = f[k]
+            return (w * f).sum(1), jnp.concatenate([jnp.einsum("ij,ijl->li", w, df.T[k]), (dw * f).sum(1)[None]])
+        m, dm = jax.vmap(observe)(flux, dflux[:, NUIS], p[:, 5])
+        return m.astype("float64"), dm.astype("float64")
 
     @staticmethod
     def _continuum(m, flux, w, B):
@@ -52,41 +60,64 @@ class Fitter:
         c = jnp.linalg.solve(M.T @ M + 1e-9 * jnp.eye(B.shape[1]), M.T @ (w * flux))
         return M, c
 
-    def _one(self, nets, cfe, q0, mu, isig, wave, flux, w, sigv, B):
-        def res(q):
-            M, c = self._continuum(self._model(nets, mu + q * STEP, cfe, wave, sigv), flux, w, B)
-            return jnp.concatenate([w * flux - M @ c, q * STEP * isig])
-        both = lambda q: (res(q), jax.jacfwd(res)(q))
+    def _all(self, nets, cfe, q0, mu, isig, wave, flux, w, sigv, B):
+        """Optimize the nuisance parameters q (in units of STEP) at every [C/Fe] in `cfe`: Levenberg-Marquardt."""
+        self.ncompile += 1                   # Python side effect: runs only when JAX traces, i.e. compiles
+        T = STEP * isig
+        big = jnp.array([1e9]); qlo = (jnp.concatenate([self.emu.lo[NUIS], -big]) - mu) / STEP
+        qhi = (jnp.concatenate([self.emu.hi[NUIS], big]) - mu) / STEP; q0 = jnp.clip(q0, qlo, qhi)
 
-        def step(s):                         # Levenberg-Marquardt
-            n, q, lam, r, J, _ = s
-            H = J.T @ J
-            dq = -jnp.linalg.solve(H + lam * jnp.diag(jnp.diag(H) + 1e-8), J.T @ r)
-            rl = r + J @ dq; expected = r @ r - rl @ rl
-            rn, Jn = both(q + dq); ok = rn @ rn < r @ r
-            # converged when the linear model promises less than 0.05 in chi^2, or no step helps (float32 noise)
-            done = (expected < 0.05) & (lam < 1) | (lam > 1e4)
-            return n + 1, jnp.where(ok, q + dq, q), jnp.where(ok, lam * 0.1, lam * 10.0), jnp.where(ok, rn, r), jnp.where(ok, Jn, J), done
-        r0, J0 = both(q0)
-        n, q, _, r, _, done = jax.lax.while_loop(lambda s: ~s[5] & (s[0] < self.niter), step, (0, q0, 1e-2, r0, J0, False))
-        return r @ r, q, done, n
+        # leaky ReLU has kinks: chi^2 is rough at the level of a few tenths, and a tighter tolerance only wastes steps
+        tol, lam_max = (0.05, 1e4) if self.emu.act == "silu" else (0.3, 1e2)
+
+        def one(m, dm, q):                   # -> chi^2, gradient and Gauss-Newton matrix
+            M, c = self._continuum(m, flux, w, B)
+            r = w * flux - M @ c
+            a = dm * (w * STEP[:, None])     # exact derivative of r, including the change of the best continuum
+            u = a * (B @ c); G = M.T @ M + 1e-9 * jnp.eye(B.shape[1])
+            J = jnp.linalg.solve(G, (u @ M - (a * r) @ B).T).T @ M.T - u
+            return r @ r + (q * T) @ (q * T), J @ r + q * T ** 2, J @ J.T + jnp.diag(T ** 2)
+
+        def evaluate(q):
+            m, dm = self._model(nets, mu + q * STEP, cfe, wave, sigv)
+            return jax.vmap(one)(m, dm, q)
+
+        def step(s):
+            n, q, lam, c2, g, H, old = s
+            # labels sitting on the edge of the training box and pushed outwards stay fixed
+            free = ~(((q <= qlo) & (g > 0)) | ((q >= qhi) & (g < 0))); gf = g * free
+            Hf = H * free[:, :, None] * free[:, None, :]
+            D = jax.vmap(jnp.diag)(jnp.where(free, lam[:, None] * jnp.diagonal(H, axis1=1, axis2=2), 1.0))
+            dq = -jnp.linalg.solve(Hf + D, gf[..., None])[..., 0]
+            gain = -(2 * (dq * gf).sum(1) + jnp.einsum("ni,nij,nj->n", dq, Hf, dq))    # expected decrease of chi^2
+            qn = jnp.clip(q + dq, qlo, qhi); c2n, gn, Hn = evaluate(qn); ok = (c2n < c2) & ~old; o = ok[:, None]
+            c2new = jnp.where(ok, c2n, c2)
+            # finished: the linear model promises less than tol, or no step helps (float32 noise),
+            # or this [C/Fe] is certainly excluded, so that its exact chi^2 does not matter
+            done = old | ((gain < tol) & (lam < 1)) | (lam > lam_max) | ((n > 1) & (c2new - 2 * gain > c2new.min() + 60 * jnp.maximum(1.0, c2new.min() / (w > 0).sum())))
+            return (n + 1, jnp.where(o, qn, q), jnp.where(ok, lam * 0.1, lam * 10.0), c2new, jnp.where(o, gn, g),
+                    jnp.where(ok[:, None, None], Hn, H), done)
+        n0 = len(cfe)
+        s = jax.lax.while_loop(lambda s: (~s[6]).any() & (s[0] < self.niter), step,
+                               (0, q0, jnp.full(n0, 1e-2)) + evaluate(q0) + (jnp.zeros(n0, bool),))
+        return s[3], s[1], s[6], s[0]
 
     def _scan(self, *a):
         """Profile on the coarse grid, then zoom in on the minimum until the grid resolves its width."""
         x, chi2, q, done, nit = np.zeros(0), np.zeros(0), np.zeros((0, 6)), np.zeros(0, bool), 0
-        new, q0, m = self.cfe, np.zeros((len(self.cfe), 6)), len(self.cfe)
-        for level in range(4):
+        new, q0, m = self.cfe, np.zeros((len(self.cfe), 6)), 9        # 9 new values per refinement
+        for level in range(5):
             c2, qq, dd, nn = map(np.asarray, self._profile(self.emu.nets, new, q0, *a))
             if not np.all(np.isfinite(c2)):
                 raise ValueError("the fit did not give a finite chi^2")
             x, k = np.unique(np.concatenate([x, new]), return_index=True)
             chi2, q, done = np.concatenate([chi2, c2])[k], np.concatenate([q, qq])[k], np.concatenate([done, dd])[k]
-            nit += int(nn.max()); d = chi2 - chi2.min(); near = np.where(d < 9)[0]
+            nit += int(nn); d = chi2 - chi2.min(); near = np.where(d < 9)[0]
             lo, hi = max(near[0] - 1, 0), min(near[-1] + 1, len(x) - 1)
             # resolved: neighbours around the minimum differ by little in chi^2, so linear interpolation is accurate
             if np.abs(np.diff(chi2[lo:hi + 1]))[(np.minimum(d[lo:hi], d[lo + 1:hi + 1]) < 4)].max() < 2.5:
                 break
-            new = np.linspace(x[lo], x[hi], m + 2)[1:-1]
+            new = np.round(np.linspace(x[lo], x[hi], m + 2)[1:-1], 6)
             q0 = np.stack([np.interp(new, x, q[:, j]) for j in range(6)], 1)
         return x, chi2, q, done, nit
 
@@ -106,6 +137,8 @@ class Fitter:
             raise ValueError(f"only {int(good.sum())} usable pixels")
         if sigv[good].max() > self.sigma_v_max:
             raise ValueError(f"LSF sigma {sigv[good].max():.0f} km/s exceeds sigma_v_max={self.sigma_v_max}")
+        if sigv[good].min() < self.sigma_v_min:
+            raise ValueError(f"LSF sigma {sigv[good].min():.0f} km/s is below sigma_v_min={self.sigma_v_min}")
         med = np.median(f[good])
         if not med > 0:
             raise ValueError("median flux is not positive")
@@ -148,7 +181,7 @@ class Fitter:
         """-> wave, data, model (continuum included) for plotting, with masked pixels as NaN data."""
         wave, f, w, sigv, B = self.prepare(spec, rv)
         p = np.r_[[result["labels"][k] for k in ("Teff", "logg", "FeH", "aFe", "BaFe")], result["rv"]]
-        m = self._model(self.emu.nets, p, result["cfe"], wave, sigv)
+        m = self._model(self.emu.nets, p[None], np.array([result["cfe"]]), wave, sigv)[0][0]
         c = self._continuum(m, f, w, B)[1]
         n = int((np.diff(wave) > 0).sum()) + 1                                      # drop the padding
         return wave[:n], np.where(w > 0, f, np.nan)[:n], np.asarray(m * (B @ c))[:n]
@@ -165,10 +198,13 @@ def summarize(cfe, chi2, scale=1.0):
     cdf = np.concatenate([[0.0], np.cumsum(0.5 * (L[1:] + L[:-1]) * np.diff(x))]); cdf /= cdf[-1]
     q = lambda v: float(np.interp(v, cdf, x))
     k = int(np.argmin(chi2)); best = float(cfe[k])
-    if 0 < k < len(cfe) - 1:                  # vertex of the parabola through the lowest point and its neighbours
-        a, b = np.polyfit(cfe[k - 1:k + 2] - best, chi2[k - 1:k + 2], 2)[:2]
-        if a > 0:
-            best += float(np.clip(-b / (2 * a), 0.5 * (cfe[k - 1] - cfe[k]), 0.5 * (cfe[k + 1] - cfe[k])))
+    if 0 < k < len(cfe) - 1:                  # vertex of a parabola through the points near the minimum
+        a, b = k - 1, k + 2
+        while a > 0 and chi2[a - 1] - chi2[k] < 3 * scale: a -= 1
+        while b < len(cfe) and chi2[b] - chi2[k] < 3 * scale: b += 1
+        h = max(best - cfe[a], cfe[b - 1] - best); c2, c1 = np.polyfit((cfe[a:b] - best) / h, chi2[a:b] - chi2[k], 2)[:2]
+        if c2 > 0:
+            best += float(np.clip(-c1 / (2 * c2) * h, 0.5 * (cfe[k - 1] - cfe[k]), 0.5 * (cfe[k + 1] - cfe[k])))
     lo, hi = q(0.16), q(0.84)
     return dict(cfe=best, cfe_lo=lo, cfe_hi=hi, cfe_err=0.5 * (hi - lo), cfe_ul95=q(0.95), cfe_ll95=q(0.05),
                 # a limit = the grid edge is not excluded at 2 sigma
