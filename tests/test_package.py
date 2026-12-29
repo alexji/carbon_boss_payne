@@ -1,0 +1,158 @@
+"""Fast tests on a small synthetic network (no download). If CARBON_BOSS_PAYNE_MODEL is set, the real model is fitted too."""
+import csv
+import os
+import numpy as np
+import pytest
+from astropy.io import fits
+from carbon_boss_payne import Emulator, Fitter, read_boss, LABELS
+from carbon_boss_payne import cli
+from carbon_boss_payne.fit import summarize
+from carbon_boss_payne.model import C_KMS, ENV
+
+LO = np.array([3500., -0.5, -4.0, -0.4, -1.0, -1.5]); HI = np.array([8000., 5.5, 0.5, 0.8, 3.0, 2.0])
+WAVE = np.exp(np.arange(np.log(3900.), np.log(5900.), 1 / 30000.))
+RNG = np.random.RandomState(0)
+
+
+def synthetic(npix):
+    """A smooth network whose line strengths depend on every label (dimension 6 -> 16 -> 16 -> npix)."""
+    lines = np.zeros((16, npix)); w = np.linspace(0, 1, npix)
+    for j in range(16):
+        for c in RNG.uniform(0, 1, 12): lines[j] += 0.06 * np.exp(-0.5 * ((w - c) / 6e-4) ** 2)
+    return dict(W0=RNG.normal(0, 1.2, (16, 6)), b0=RNG.normal(0, 0.5, 16), W1=RNG.normal(0, 0.5, (16, 16)),
+                b1=np.full(16, 0.5), W2=-lines.T, b2=np.ones(npix))
+
+
+@pytest.fixture(scope="session")
+def files(tmp_path_factory):
+    d = tmp_path_factory.mktemp("m"); n = synthetic(len(WAVE)); common = dict(wave=WAVE, lo=LO, hi=HI, act="silu", R=10000.)
+    np.savez(d / "one.npz", depth=2, **common, **n)
+    # the same network cut into two chunks, plus a patch (third network) that overwrites 300 pixels with 0.5
+    cut = len(WAVE) // 2; m = dict(nnet=3, cfe_ceiling="v1")
+    for j, (a, b) in enumerate(((0, cut), (cut, len(WAVE)), (cut - 100, cut + 200))):
+        for k, v in n.items(): m[f"n{j}_{k}"] = v[a:b] if k in ("W2", "b2") else v
+        m[f"n{j}_depth"], m[f"n{j}_start"] = 2, a
+    m["n2_W2"], m["n2_b2"] = np.zeros((300, 16), "f2"), np.full(300, 0.5, "f2")
+    np.savez(d / "multi.npz", **common, **m)
+    return d
+
+
+def reference(n, x):
+    h = (x - LO) / (HI - LO) - 0.5
+    for i in range(2):
+        h = n[f"W{i}"] @ h + n[f"b{i}"]; h = h / (1 + np.exp(-h))
+    return n["W2"] @ h + n["b2"]
+
+
+def star(emu, truth, rv=80., snr=50, seed=1, shift=0.0, sigma=62.):
+    w = 10 ** np.arange(np.log10(3950.) + shift, np.log10(5850.), 1e-4)
+    f = np.asarray(emu.observe(emu(np.array(truth)), w, rv, np.full(len(w), sigma), emu.half_width(130.)))
+    cont = 7 * (1 + 0.3 * np.sin(w / 300)); r = np.random.RandomState(seed)
+    return dict(wave=w, flux=(f + r.normal(0, 1 / snr, len(w))) * cont, ivar=(snr / cont) ** 2, sigma_v=np.full(len(w), sigma))
+
+
+TRUTH = [5000., 2.0, -2.0, 0.3, 0.8, 0.2]
+
+
+def test_matches_numpy(files):
+    d = dict(np.load(files / "one.npz")); e = Emulator(files / "one.npz")
+    for x in RNG.uniform(LO, HI, (5, 6)):
+        assert np.abs(np.asarray(e(x)) - reference(d, x)).max() < 1e-5
+
+
+def test_multi_network_order_and_window(files):
+    one, multi = Emulator(files / "one.npz"), Emulator(files / "multi.npz"); cut = len(WAVE) // 2; x = np.array(TRUTH)
+    a, b = np.array(one(x)), np.asarray(multi(x)); patch = slice(cut - 100, cut + 200)
+    assert np.all(b[patch] == 0.5)
+    a[patch] = 0.5; assert np.abs(a - b).max() < 1e-6
+    for r in (multi.restrict(4000., 4300.), Emulator(files / "multi.npz", wrange=(4000., 4300.))):
+        assert len(r.nets) == 1
+        s = (multi.wave >= 4000) & (multi.wave < 4300)
+        assert np.array_equal(r.wave, multi.wave[s]) and np.abs(np.asarray(r(x)) - b[s]).max() < 1e-6
+    # window starting inside the patch
+    r = multi.restrict(multi.wave[cut + 50], multi.wave[-1] + 1)
+    assert np.abs(np.asarray(r(x)) - b[cut + 50:]).max() < 1e-6
+
+
+def test_model_lookup(files, monkeypatch):
+    monkeypatch.delenv(ENV, raising=False)
+    with pytest.raises(FileNotFoundError, match=ENV): Emulator()
+    with pytest.raises(FileNotFoundError, match="not found"): Emulator("nowhere.npz")
+    monkeypatch.setenv(ENV, str(files / "one.npz")); assert Emulator().act == "silu"
+
+
+def test_observe_against_direct_integral(files):
+    """A Gaussian line must move to longer wavelength for rv > 0 and get the width sqrt(LSF^2 + line^2 - model^2)."""
+    e = Emulator(files / "one.npz"); c0, s0, sig, rv = 5000., 20., 65., 150.
+    v = C_KMS * np.log(e.wave / c0); flux = 1 - 0.5 * np.exp(-0.5 * (v / s0) ** 2)
+    w = 10 ** np.arange(np.log10(4970), np.log10(5030), 1e-4)
+    got = 1 - np.asarray(e.observe(flux, w, rv, np.full(len(w), sig), e.half_width(130.)))
+    s = np.sqrt(s0 ** 2 + sig ** 2 - (C_KMS / 1e4 / 2.35482) ** 2)
+    want = 0.5 * s0 / s * np.exp(-0.5 * (C_KMS * np.log(w / (c0 * (1 + rv / C_KMS))) / s) ** 2)
+    assert np.abs(got - want).max() < 1e-4
+
+
+def test_fit_recovers_and_compiles_once(files):
+    e = Emulator(files / "one.npz"); f = Fitter(e); pulls = []
+    for k in range(6):
+        r = f.fit(star(e, TRUTH, seed=k, shift=k * 1.7e-5), [5080., 2.15, -1.9, 0.25], [80., 0.15, 0.1, 0.05], rv=75.)
+        assert r["converged"] and 0.8 < r["chi2"] / r["dof"] < 1.2 and abs(r["rv"] - 80) < 6
+        pulls.append((r["cfe"] - TRUTH[4]) / r["cfe_err"])
+    assert np.abs(np.mean(pulls)) < 1.5 and np.abs(pulls).max() < 4 and r["cfe_err"] < 0.3
+    assert f.ncompile == 1
+    w, d, m = f.best_model(star(e, TRUTH, seed=5), r, 75.)
+    assert len(w) == len(d) == len(m) and np.nanstd(d - m) < 0.05
+
+
+def test_ceiling_flag(files):
+    e = Emulator(files / "multi.npz")
+    assert e.cfe_ceiling(-0.2) == 1.0 and e.cfe_ceiling(-2.2) == 2.2 and e.cfe_ceiling(-3.9) == 3.0
+    f = Fitter(e); lab, err = [5000., 2.0, -1.0, 0.3], [50., 0.1, 0.05, 0.05]
+    assert f.fit(star(e, [5000., 2.0, -1.0, 0.3, 2.0, 0.]), lab, err, rv=80.)["extrapolated"]
+    assert not f.fit(star(e, [5000., 2.0, -1.0, 0.3, 0.0, 0.]), lab, err, rv=80.)["extrapolated"]
+    assert Emulator(files / "one.npz").cfe_ceiling(-1.0) == 3.0
+
+
+def test_summary_and_limits():
+    x = np.linspace(-1, 3, 81)
+    s = summarize(x, ((x - 0.53) / 0.1) ** 2)
+    assert abs(s["cfe"] - 0.53) < 1e-6 and abs(s["cfe_err"] - 0.1) < 0.005 and not (s["is_upper_limit"] or s["is_lower_limit"])
+    s = summarize(x, np.where(x > 0.5, ((x - 0.5) / 0.1) ** 2, 0))           # no constraint below 0.5
+    assert s["is_upper_limit"] and not s["is_lower_limit"] and 0.5 < s["cfe_ul95"] < 0.7
+    s = summarize(x, np.where(x < 0.5, ((x - 0.5) / 0.1) ** 2, 0))           # no constraint above 0.5
+    assert s["is_lower_limit"] and not s["is_upper_limit"]
+    # a steep wall next to a shallow valley must not create a false minimum
+    s = summarize(np.array([0, .2, .4, .6, .8]), np.array([30., 10., 0., 40., 9000.])); assert 0.3 < s["cfe"] < 0.5
+
+
+def write_spec(path, s, mask=None):
+    n = len(s["wave"]); mask = np.zeros(n, int) if mask is None else mask
+    cols = [fits.Column("flux", "E", array=s["flux"]), fits.Column("loglam", "E", array=np.log10(s["wave"])),
+            fits.Column("ivar", "E", array=s["ivar"]), fits.Column("and_mask", "J", array=mask),
+            fits.Column("wdisp", "E", array=s["sigma_v"] / (1e-4 * np.log(10) * C_KMS))]
+    fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU.from_columns(cols)]).writeto(path)
+
+
+def test_read_boss(files, tmp_path):
+    s = star(Emulator(files / "one.npz"), TRUTH); mask = np.zeros(len(s["wave"]), int)
+    mask[10], mask[20] = 1 << 23, 1 << 8                                     # BRIGHTSKY is rejected, NEARWHOPPER is not
+    write_spec(tmp_path / "a.fits", s, mask); r = read_boss(tmp_path / "a.fits")
+    assert r["ivar"][10] == 0 and r["ivar"][20] > 0
+    assert np.abs(r["wave"] / s["wave"] - 1).max() < 2e-6 and np.allclose(r["sigma_v"], 62., atol=0.01)
+
+
+def test_cli(files, tmp_path):
+    e = Emulator(files / "one.npz"); write_spec(tmp_path / "a.fits", star(e, TRUTH))
+    with open(tmp_path / "in.csv", "w") as f:
+        f.write(",".join(cli.INPUT) + "\n")
+        for name in ("a.fits", "missing.fits"): f.write(f"{tmp_path / name},5080,2.15,-1.9,0.25,80,0.15,0.1,0.05,75\n")
+    cli.main([str(tmp_path / "in.csv"), str(tmp_path / "out.csv"), "--model", str(files / "one.npz")])
+    r = list(csv.DictReader(open(tmp_path / "out.csv")))
+    assert r[0]["error"] == "" and abs(float(r[0]["cfe"]) - 0.8) < 0.5 and "FileNotFoundError" in r[1]["error"]
+
+
+@pytest.mark.skipif(not os.environ.get(ENV), reason=f"{ENV} not set")
+def test_real_model_fit():
+    e = Emulator(); f = Fitter(e); truth = [4800., 1.8, -2.3, 0.35, 1.0, 0.0]
+    r = f.fit(star(e, truth, rv=-60.), [4880., 1.9, -2.2, 0.3], [80., 0.15, 0.1, 0.05], rv=-55.)
+    assert abs(r["cfe"] - 1.0) < max(0.15, 4 * r["cfe_err"]) and abs(r["rv"] + 60) < 5 and tuple(LABELS)[4] == "CFe"
