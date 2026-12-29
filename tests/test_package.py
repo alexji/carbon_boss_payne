@@ -104,6 +104,45 @@ def test_fit_recovers_and_compiles_once(files):
     assert len(w) == len(d) == len(m) and np.nanstd(d - m) < 0.05
 
 
+@pytest.mark.parametrize("element,j,key", [("Fe", 2, "feh"), ("alpha", 3, "afe"), ("Ba", 5, "bafe")])
+def test_other_elements(files, element, j, key):
+    e = Emulator(files / "one.npz"); f = Fitter(e); pulls = {"all": [], "abundance": []}; lab, err = [5080., 2.15, -1.9, 0.25], [80., 0.15, 0.1, 0.05]
+    for k in range(5):
+        s = star(e, TRUTH, seed=k); first = f.fit(s, lab, err, rv=75.); res = {}
+        for vary in pulls:
+            r = res[vary] = f.fit(s, lab, err, rv=75., element=element, vary=vary, initial=first["model"])
+            assert r["converged"] and 0.8 < r["chi2"] / r["dof"] < 1.2 and LABELS[j] not in r["labels"] and r["model"][LABELS[j]] == r[key]
+            pulls[vary].append((r[key] - TRUTH[j]) / r[key + "_err"])
+        assert res["abundance"][key + "_err"] <= res["all"][key + "_err"] * 1.02
+        fixed = {n: v for n, v in res["abundance"]["model"].items() if n != LABELS[j]}
+        assert all(abs(v - first["model"][n]) < 1e-9 for n, v in fixed.items())
+    assert np.abs(np.mean(pulls["all"])) < 1.5 and np.abs(pulls["all"]).max() < 4
+    # the input value of the measured abundance has no effect, and the default initial model is the carbon fit
+    lab2 = list(lab); err2 = list(err)
+    if j < 4: lab2[j] += 0.2; err2[j] = 0.5
+    again = f.fit(s, lab2, err2, rv=75., element=element, initial=first["model"])
+    assert abs(again[key] - res["all"][key]) < 0.3 * again[key + "_err"]
+    assert f.fit(s, lab, err, rv=75., element=element, vary="abundance")[key] == res["abundance"][key]
+
+
+def test_fixed_model_chi2(files):
+    """vary="abundance": chi^2 equals a direct calculation with the labels, velocity and continuum of the initial model."""
+    e = Emulator(files / "one.npz"); f = Fitter(e); s = star(e, TRUTH); ini = dict(zip(LABELS + ("rv",), TRUTH + [80.]))
+    r = f.fit(s, TRUTH[:4], [50., 0.1, 0.05, 0.05], rv=80., element="Ba", vary="abundance", initial=ini)
+    wave, d, w, sig, B = f.prepare(s, 80.); obs = lambda ba: np.asarray(e.observe(e(np.array(TRUTH[:5] + [ba])), wave, 80., sig, e.half_width(130.)), float)
+    m = obs(TRUTH[5]); c = B @ np.linalg.lstsq((w * m)[:, None] * B, w * d, rcond=None)[0]
+    for k in (0, len(r["bafe_grid"]) // 2, -1):
+        assert abs(((w * (d - obs(r["bafe_grid"][k]) * c)) ** 2).sum() / r["chi2_grid"][k] - 1) < 2e-3
+
+
+def test_bad_options(files):
+    e = Emulator(files / "one.npz"); f = Fitter(e); a = (star(e, TRUTH), TRUTH[:4], [50., 0.1, 0.05, 0.05])
+    with pytest.raises(ValueError, match="element"): f.fit(*a, rv=80., element="Eu")
+    with pytest.raises(ValueError, match="vary"): f.fit(*a, rv=80., vary="none")
+    with pytest.raises(ValueError, match="grids"): Fitter(e, grids={"Eu": [0, 1, 2, 3]})
+    with pytest.raises(ValueError, match="bafe"): Fitter(e, grids={"Ba": [0, 1, 2, 9]})
+
+
 def test_ceiling_flag(files):
     e = Emulator(files / "multi.npz")
     assert e.cfe_ceiling(-0.2) == 1.0 and e.cfe_ceiling(-2.2) == 2.2 and e.cfe_ceiling(-3.9) == 3.0
@@ -151,6 +190,12 @@ def test_cli(files, tmp_path):
     cli.main([str(tmp_path / "in.csv"), str(tmp_path / "out.csv"), "--model", str(files / "one.npz")])
     r = list(csv.DictReader(open(tmp_path / "out.csv")))
     assert r[0]["error"] == "" and abs(float(r[0]["cfe"]) - 0.8) < 0.5 and "FileNotFoundError" in r[1]["error"]
+    assert not any(k.startswith(("feh", "afe", "bafe")) for k in r[0])
+    for vary in ("all", "abundance"):
+        cli.main([str(tmp_path / "in.csv"), str(tmp_path / "o2.csv"), "--model", str(files / "one.npz"), "--elements", "Ba", "C", "Fe", "alpha", "--vary", vary])
+        q = list(csv.DictReader(open(tmp_path / "o2.csv")))
+        assert q[0]["error"] == "" and abs(float(q[0]["feh"]) + 2) < 0.5 and q[0]["bafe_is_upper_limit"] in ("True", "False") and all(v != "" for k, v in q[0].items() if k != "error")
+        if vary == "all": assert all(q[0][k] == r[0][k] for k in r[0])         # carbon does not depend on the other elements
 
 
 @pytest.mark.skipif(not os.environ.get(ENV), reason=f"{ENV} not set")

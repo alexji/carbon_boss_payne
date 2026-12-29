@@ -1,6 +1,6 @@
 # carbon_boss_payne
 
-Measures [C/Fe] from SDSS BOSS/SEGUE spectra. A neural-network emulator of synthetic spectra is evaluated in JAX and
+Measures [C/Fe], and optionally [Fe/H], [alpha/Fe] and [Ba/Fe], from SDSS BOSS/SEGUE spectra. A neural-network emulator of synthetic spectra is evaluated in JAX and
 fitted with priors on Teff, logg, [Fe/H] and [alpha/Fe] (for example from MINESweeper). It needs only numpy, jax and
 astropy; PyTorch is not required.
 
@@ -44,6 +44,29 @@ wave, data, model = fitter.best_model(spec, r, rv=-112.0)   # for plotting
 
 Create one `Fitter` and reuse it: the first fit includes the JAX compilation.
 
+### Other abundances
+
+`element` is `"C"` (default), `"Fe"`, `"alpha"` or `"Ba"`. Each gives a best value, interval and limits in the same way as carbon.
+The carbon fit supplies the initial model (labels, velocity and continuum). `vary` then sets what is refitted:
+
+- `vary="all"` (default): at each abundance on the grid, all other labels, the velocity and the continuum are optimized again.
+  The error includes their uncertainty. **Use this one for errors and limits.**
+- `vary="abundance"`: everything except the abundance stays at the initial model, continuum included. Faster, but the
+  errors assume that the initial model is exact. For C, Fe and alpha they are much too small; see [Accuracy](#other-abundances-1).
+
+```python
+c = fitter.fit(spec, labels, errors, rv=rv)
+ba = fitter.fit(spec, labels, errors, rv=rv, element="Ba", vary="all", initial=c["model"])
+print(ba["bafe"], ba["bafe_err"], ba["bafe_ul95"], ba["is_upper_limit"])
+```
+
+The names are `feh`, `afe` and `bafe` in place of `cfe`. Without `initial` the carbon fit is run first. `initial` can also be your own
+dict with `Teff, logg, FeH, aFe, CFe, BaFe, rv`; the continuum is then fitted once to that model.
+
+The measured abundance has a flat prior over the model range, so your input [Fe/H] or [alpha/Fe] is not a prior on it in its own fit
+(with `vary="abundance"` it still influences the initial model). While Fe, alpha or Ba is measured, [C/Fe] has a
+prior of 0 +/- 1 (`Fitter(cfe_prior=...)`). [alpha/Fe], [C/Fe] and [Ba/Fe] are relative to iron, so a fit of Fe moves all metals together.
+
 ## Command line
 
     carbon-boss-payne input.csv output.csv --model boss_v2_w1000_d3.npz --nproc 8
@@ -51,6 +74,9 @@ Create one `Fitter` and reuse it: the first fit includes the JAX compilation.
 `input.csv` needs the columns `path,teff,logg,feh,afe,e_teff,e_logg,e_feh,e_afe,rv`; others are ignored. Each worker is
 pinned to its own CPU core (`--threads` for more cores per worker; Linux only). A star that fails gets a message in the
 `error` column and does not stop the run.
+
+Add `--elements C Fe alpha Ba` for more abundances and `--vary abundance` for the second option. Carbon columns keep the names below.
+The others are `feh*`, `afe*`, `bafe*`, each with its own flags and fit quality, e.g. `bafe_is_upper_limit`, `bafe_chi2`, `bafe_fit_Teff`.
 
 ## Input requirements
 
@@ -67,7 +93,7 @@ The emulator predicts the normalized spectrum at R = 10,000 from Teff, logg, [Fe
 Doppler shifted and convolved to the instrumental resolution, removing the model's own resolution in quadrature.
 At each [C/Fe] on a grid, the other labels and the velocity are optimized under Gaussian priors, with the continuum (an
 order-16 polynomial) solved linearly. The grid is refined around the minimum. The chi^2 profile, divided by the reduced
-chi^2 if that exceeds 1, gives the interval under a flat prior on [C/Fe].
+chi^2 if that exceeds 1, gives the interval under a flat prior on [C/Fe]. Other abundances work the same way with their own label on the grid.
 
 Defaults: 4000-5750 A, 4120-4220 A (CN) and 5570-5590 A (sky line) masked, 0.5% model error added to the noise, and
 minimum prior widths of 75 K, 0.15, 0.10 and 0.08. [Ba/Fe] has a prior of 0.0 +/- 0.7.
@@ -159,6 +185,51 @@ Results by [Fe/H], Teff and [C/Fe] are in `validation/results/`. To repeat the t
 
 ![Recovery test](validation/results/recovery.png)
 
+### Other abundances
+
+Synthetic spectra, as above (`boss_v2_w1000_d3.npz`, "old" set, 600 spectra). Pull width should be 1; larger means the errors are too small.
+
+| Abundance | S/N | Measured (no limit) | Scatter, `all` | Pull width, `all` | Scatter, `abundance` | Pull width, `abundance` |
+|---|---|---|---|---|---|---|
+| C | 20 | 413 | 0.09 | 1.01 | 0.10 | 2.9 |
+| C | 50 | 480 | 0.05 | 1.04 | 0.05 | 3.3 |
+| Fe | 20 | 537 | 0.09 | 0.99 | 0.06 | 3.9 |
+| Fe | 50 | 568 | 0.04 | 1.03 | 0.04 | 5.2 |
+| alpha | 20 | 298 | 0.07 | 1.06 | 0.07 | 1.8 |
+| alpha | 50 | 446 | 0.04 | 0.99 | 0.04 | 2.0 |
+| Ba | 20 | 102 | 0.24 | 0.90 | 0.24 | 0.98 |
+| Ba | 50 | 272 | 0.21 | 0.99 | 0.23 | 1.03 |
+
+- With `vary="all"`, 93-98% of the 95% upper limits hold in this set for Fe, alpha and Ba. In the "new" set the pull widths are 0.9-1.2.
+- With `vary="abundance"`, pull widths are 3-10 in the "new" set for C, Fe and alpha. The scatter is similar or smaller, because the initial model
+  uses the input [Fe/H] and [alpha/Fe]. Barium lines are weak and nearly independent of the rest, so both options agree.
+- Barium is usually a limit: only 17% of the spectra at S/N 20 and 45% at S/N 50 give a measurement. Measured values at low S/N are
+  biased high (+0.09 at S/N 20), because the low ones become limits.
+- [alpha/Fe] is measured in half of the spectra at S/N 20; at [Fe/H] < -3 it is rarely constrained. The model range is only -0.4 to 0.8, so an
+  "upper limit" can also be a real low value near -0.4.
+
+Real stars: 666 spectra (617 from SEGUE with S/N > 20), `vary="all"`, fitted minus published value for stars not flagged as limits.
+
+| Abundance | Reference | Stars | Median | Scatter | Median error |
+|---|---|---|---|---|---|
+| Fe | APOGEE | 576 | -0.11 | 0.14 | 0.03 |
+| Fe | GALAH | 39 | -0.24 | 0.07 | 0.03 |
+| Fe | SAGA | 52 | +0.09 | 0.13 | 0.09 |
+| alpha | APOGEE | 573 | +0.08 | 0.06 | 0.03 |
+| alpha | GALAH ([Mg/Fe]) | 38 | +0.07 | 0.09 | 0.02 |
+| alpha | SAGA (mean of Mg, Ca, Ti) | 34 | +0.10 | 0.19 | 0.12 |
+| Ba | GALAH | 37 | +0.28 | 0.11 | 0.23 |
+| Ba | SAGA | 9 | +0.18 | 0.40 | 0.47 |
+
+- **[Fe/H] is too low for metal-rich stars**: -0.19 against APOGEE at [Fe/H] > -1, -0.05 at -2 to -1, +0.04 below -2. The input MINESweeper values
+  agree better with APOGEE (+0.02, scatter 0.11), so use this fit as a check rather than a replacement.
+- As for carbon, the formal errors do not cover the difference between synthetic and real spectra: for Fe the scatter is 4 times the error.
+- Few real stars test barium, mostly metal-rich ones from GALAH, and it comes out about 0.3 high. The offset has not been corrected. All 12 SAGA stars with
+  a fitted upper limit have published values below it.
+
+To repeat the synthetic test: `python validation/abundance_recovery.py boss_v2_w1000_d3.npz STORE --out results --nproc 26`. Full tables
+are in `validation/results/abundances_*`.
+
 ### Real stars
 
 334 SDSS spectra with published [C/Fe] and MINESweeper parameters. Fitted minus published value, for stars not flagged as
@@ -199,5 +270,5 @@ limits; scatter is 1.48 x MAD. The three networks agree, so the choice of networ
 
     pip install pytest && pytest
 
-The tests use a small synthetic network and take about a minute. With `CARBON_BOSS_PAYNE_MODEL` set, one fit with the
+The tests use a small synthetic network and take about two minutes. With `CARBON_BOSS_PAYNE_MODEL` set, one fit with the
 real model is included. `validation/mock_recovery.py` also needs matplotlib.

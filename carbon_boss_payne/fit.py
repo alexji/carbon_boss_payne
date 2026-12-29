@@ -1,17 +1,22 @@
-"""[C/Fe] from one spectrum, with priors on the other labels (e.g. from MINESweeper).
+"""One abundance ([C/Fe], [Fe/H], [alpha/Fe] or [Ba/Fe]) from one spectrum, with priors on the other labels (e.g. from
+MINESweeper).
 
-For every [C/Fe] on a grid (coarse over the full range, then refined around the minimum), the remaining labels and the radial velocity are optimized under Gaussian priors, and the
-continuum polynomial is solved linearly at every step. The resulting profile chi^2([C/Fe]) gives the estimate, its
-(possibly asymmetric) interval, and upper/lower limits. It handles weak or double-peaked solutions that a single
-gradient fit would miss.
+chi^2 is computed on a grid of the abundance (coarse over the full range, then refined around the minimum). The profile
+gives the estimate, its (possibly asymmetric) interval, and upper/lower limits. It handles weak or double-peaked
+solutions that a single gradient fit would miss. At every grid value, either
+  vary="all":        the other labels and the radial velocity are optimized under Gaussian priors, and the continuum
+                     polynomial is solved linearly at every step, or
+  vary="abundance":  everything else, continuum included, stays at an initial model.
 """
 import numpy as np
 import jax
 import jax.numpy as jnp
-from .model import C_KMS, FWHM
+from .model import C_KMS, FWHM, LABELS
 
-NUIS = np.array([0, 1, 2, 3, 5])             # all labels but [C/Fe]
-STEP = np.array([100., 0.2, 0.1, 0.1, 0.3, 10.])   # parameter units used by the optimizer (last = RV km/s)
+# element -> (index of its label, name of its output columns)
+ELEMENTS = {"C": (4, "cfe"), "Fe": (2, "feh"), "alpha": (3, "afe"), "Ba": (5, "bafe")}
+STEPS = np.array([100., 0.2, 0.1, 0.1, 0.2, 0.3, 10.])   # parameter units used by the optimizer (last = RV km/s)
+others = lambda j: np.delete(np.arange(6), j)            # the labels optimized while label j is on the grid
 
 # CN bands are masked by default: the training grid has [N/Fe]=0, so CN strength would bias carbon in N-rich stars.
 CN_MASK = ((4120., 4220.),)
@@ -19,8 +24,10 @@ SKY_MASK = ((5570., 5590.),)                 # observed frame
 
 
 class Fitter:
-    def __init__(self, emulator, wrange=(4000., 5750.), mask=CN_MASK, sky=SKY_MASK, order=16, cfe=None,
-                 model_err=0.005, niter=20, ba_prior=(0.0, 0.7), sigma_v_max=130., sigma_v_min=45.):
+    def __init__(self, emulator, wrange=(4000., 5750.), mask=CN_MASK, sky=SKY_MASK, order=16, cfe=None, grids=None,
+                 model_err=0.005, niter=20, ba_prior=(0.0, 0.7), cfe_prior=(0.0, 1.0), sigma_v_max=130., sigma_v_min=45.):
+        """cfe: coarse grid of [C/Fe]; grids: the same for any element, e.g. {"Ba": values}. Default: every 0.2 dex.
+        ba_prior, cfe_prior: mean and sigma for [Ba/Fe] and [C/Fe] while another abundance is measured."""
         self.wrange, self.mask, self.sky = tuple(wrange), tuple(mask), tuple(sky)
         # 1% margin = 3000 km/s for the Doppler shift and the LSF wings
         emulator = emulator.restrict(wrange[0] * 0.99, wrange[1] * 1.01)
@@ -30,23 +37,34 @@ class Fitter:
         if f > 1 and s > 1.2 * C_KMS / emulator.R / FWHM:
             emulator = emulator.coarsen(f, s)
         self.emu = emulator; self.sigma_v_min = sigma_v_min
-        self.order, self.model_err, self.niter, self.ba_prior = order, model_err, niter, ba_prior
-        lo, hi = emulator.lo[4], emulator.hi[4]
-        self.cfe = np.linspace(lo, hi, int(np.ceil((hi - lo) / 0.2 - 1e-6)) + 1) if cfe is None else np.asarray(cfe, float)
-        if len(self.cfe) < 4 or self.cfe[0] < lo - 1e-6 or self.cfe[-1] > hi + 1e-6:
-            raise ValueError(f"cfe needs at least 4 values inside the model range [{lo:g}, {hi:g}]")
+        self.order, self.model_err, self.niter, self.ba_prior, self.cfe_prior = order, model_err, niter, ba_prior, cfe_prior
+        given = dict(grids or {})
+        if cfe is not None: given["C"] = cfe
+        if set(given) - set(ELEMENTS):
+            raise ValueError(f"unknown element in grids; choose from {', '.join(ELEMENTS)}")
+        self.grids = {}
+        for el, (j, key) in ELEMENTS.items():
+            lo, hi = emulator.lo[j], emulator.hi[j]
+            g = np.linspace(lo, hi, int(np.ceil((hi - lo) / 0.2 - 1e-6)) + 1) if el not in given else np.asarray(given[el], float)
+            if len(g) < 4 or g[0] < lo - 1e-6 or g[-1] > hi + 1e-6 or np.any(np.diff(g) <= 0):
+                raise ValueError(f"the {key} grid needs at least 4 increasing values inside the model range [{lo:g}, {hi:g}]")
+            self.grids[el] = g
+        self.cfe = self.grids["C"]
         self.nhalf = emulator.half_width(sigma_v_max); self.sigma_v_max = sigma_v_max
         # arrays are padded to one length: SDSS pixel grids differ by a pixel or so, and JAX recompiles for new shapes
         self.npad = 64 * int(np.ceil((np.log10(wrange[1] / wrange[0]) / 1e-4 + 2) / 64))
         self.ncompile = 0
-        self._profile = jax.jit(self._all)
+        self._profile = jax.jit(self._all, static_argnums=0)
+        self._profile_fixed = jax.jit(self._fixed, static_argnums=0)
 
     # --- core -----------------------------------------------------------------------------------------------------
-    def _model(self, nets, p, cfe, wave, sigv):
-        """Spectra (n, npix) for n parameter sets p = (Teff, logg, FeH, aFe, BaFe, rv), and derivatives (n, 6, npix)."""
+    def _model(self, nets, p, val, wave, sigv, j=4):
+        """Spectra (n, npix) for n values `val` of label j and parameter sets p = (the 5 other labels, rv), and
+        derivatives with p (n, 6, npix)."""
+        NUIS = others(j)
         # keep labels inside the training box: outside it the network extrapolates
         lab = jnp.clip(p[:, :5], self.emu.lo[NUIS], self.emu.hi[NUIS])
-        flux, dflux = self.emu.evaluate_jac(nets, jnp.insert(lab, 4, cfe, axis=1))
+        flux, dflux = self.emu.evaluate_jac(nets, jnp.insert(lab, j, val, axis=1))
 
         def observe(f, df, rv):
             k, w, dw = self.emu._kernel(wave, rv, sigv, self.nhalf); f = f[k]
@@ -60,8 +78,19 @@ class Fitter:
         c = jnp.linalg.solve(M.T @ M + 1e-9 * jnp.eye(B.shape[1]), M.T @ (w * flux))
         return M, c
 
-    def _all(self, nets, cfe, q0, mu, isig, wave, flux, w, sigv, B):
-        """Optimize the nuisance parameters q (in units of STEP) at every [C/Fe] in `cfe`: Levenberg-Marquardt."""
+    def _fixed(self, j, nets, val, p, wave, flux, w, sigv, B):
+        """chi^2 for the values `val` of label j; p (all 6 labels, rv) and the best continuum for p stay fixed."""
+        self.ncompile += 1
+        q = jnp.delete(p, j)
+        m = self._model(nets, q[None], p[j][None], wave, sigv, j)[0][0]
+        cont = B @ self._continuum(m, flux, w, B)[1]
+        lab = jnp.tile(p[:6], (len(val), 1)).at[:, j].set(val); f = self.emu.evaluate_jac(nets, lab, False)[0]
+        k, a = self.emu._kernel(wave, p[6], sigv, self.nhalf)[:2]
+        return jax.vmap(lambda y: ((w * (flux - (a * y[k]).sum(1) * cont)) ** 2).sum())(f)
+
+    def _all(self, j, nets, val, q0, mu, isig, wave, flux, w, sigv, B):
+        """Optimize the nuisance parameters q (in units of STEP) at every value `val` of label j: Levenberg-Marquardt."""
+        NUIS, STEP = others(j), np.delete(STEPS, j)
         self.ncompile += 1                   # Python side effect: runs only when JAX traces, i.e. compiles
         T = STEP * isig
         big = jnp.array([1e9]); qlo = (jnp.concatenate([self.emu.lo[NUIS], -big]) - mu) / STEP
@@ -79,7 +108,7 @@ class Fitter:
             return r @ r + (q * T) @ (q * T), J @ r + q * T ** 2, J @ J.T + jnp.diag(T ** 2)
 
         def evaluate(q):
-            m, dm = self._model(nets, mu + q * STEP, cfe, wave, sigv)
+            m, dm = self._model(nets, mu + q * STEP, val, wave, sigv, j)
             return jax.vmap(one)(m, dm, q)
 
         def step(s):
@@ -93,21 +122,21 @@ class Fitter:
             qn = jnp.clip(q + dq, qlo, qhi); c2n, gn, Hn = evaluate(qn); ok = (c2n < c2) & ~old; o = ok[:, None]
             c2new = jnp.where(ok, c2n, c2)
             # finished: the linear model promises less than tol, or no step helps (float32 noise),
-            # or this [C/Fe] is certainly excluded, so that its exact chi^2 does not matter
+            # or this value is certainly excluded, so that its exact chi^2 does not matter
             done = old | ((gain < tol) & (lam < 1)) | (lam > lam_max) | ((n > 1) & (c2new - 2 * gain > c2new.min() + 60 * jnp.maximum(1.0, c2new.min() / (w > 0).sum())))
             return (n + 1, jnp.where(o, qn, q), jnp.where(ok, lam * 0.1, lam * 10.0), c2new, jnp.where(o, gn, g),
                     jnp.where(ok[:, None, None], Hn, H), done)
-        n0 = len(cfe)
+        n0 = len(val)
         s = jax.lax.while_loop(lambda s: (~s[6]).any() & (s[0] < self.niter), step,
                                (0, q0, jnp.full(n0, 1e-2)) + evaluate(q0) + (jnp.zeros(n0, bool),))
         return s[3], s[1], s[6], s[0]
 
-    def _scan(self, *a):
+    def _scan(self, profile, grid, start):
         """Profile on the coarse grid, then zoom in on the minimum until the grid resolves its width."""
         x, chi2, q, done, nit = np.zeros(0), np.zeros(0), np.zeros((0, 6)), np.zeros(0, bool), 0
-        new, q0, m = self.cfe, np.zeros((len(self.cfe), 6)), 9        # 9 new values per refinement
+        new, q0, m = grid, np.tile(start, (len(grid), 1)), 9        # 9 new values per refinement
         for level in range(5):
-            c2, qq, dd, nn = map(np.asarray, self._profile(self.emu.nets, new, q0, *a))
+            c2, qq, dd, nn = map(np.asarray, profile(new, q0))
             if not np.all(np.isfinite(c2)):
                 raise ValueError("the fit did not give a finite chi^2")
             x, k = np.unique(np.concatenate([x, new]), return_index=True)
@@ -151,44 +180,75 @@ class Fitter:
         pad = lambda a, v: np.concatenate([a, np.full((npad,) + a.shape[1:], v)])
         return [pad(wave, wave[-1]), pad(f, 0.0), pad(w, 0.0), pad(np.where(good, sigv, 60.0), 60.0), pad(B, 0.0)]
 
-    def fit(self, spec, labels, errors, rv=0.0, rv_err=10.0, floors=(75., 0.15, 0.10, 0.08)):
+    def fit(self, spec, labels, errors, rv=0.0, rv_err=10.0, floors=(75., 0.15, 0.10, 0.08), element="C", vary="all",
+            initial=None):
         """labels, errors: (Teff, logg, FeH, aFe) and 1-sigma uncertainties; `floors` are added in quadrature.
 
-        Returns a dict: cfe (best fit), cfe_lo, cfe_hi (68%), cfe_err, cfe_ul95, cfe_ll95, is_upper_limit,
-        is_lower_limit, extrapolated, chi2, dof, snr, the optimized labels, flags, and the profile (cfe_grid, chi2_grid).
+        element: "C", "Fe", "alpha" or "Ba": the abundance to measure. It has a flat prior; its own input value is ignored.
+        vary: "all" re-optimizes the other labels, velocity and continuum at every abundance; "abundance" keeps them at
+            the initial model, so the errors are conditional on it.
+        initial: dict with Teff, logg, FeH, aFe, CFe, BaFe, rv (e.g. "model" of an earlier result for this spectrum), used
+            as the fixed model or as the starting point. By default it is the result of a carbon fit with vary="all".
+
+        Returns a dict. With KEY = cfe, feh, afe or bafe: KEY (best fit), KEY_lo, KEY_hi (68%), KEY_err, KEY_ul95, KEY_ll95,
+        and the profile (KEY_grid, chi2_grid); is_upper_limit, is_lower_limit, extrapolated, chi2, dof, snr, `labels` (the
+        other five), rv, flags, and `model` (all labels and rv at the best fit).
         """
+        if element not in ELEMENTS: raise ValueError(f"element must be one of {', '.join(ELEMENTS)}, not {element!r}")
+        if vary not in ("all", "abundance"): raise ValueError(f'vary must be "all" or "abundance", not {vary!r}')
+        j, key = ELEMENTS[element]; oth = others(j); STEP = np.delete(STEPS, j)
         labels, errors = np.asarray(labels, float), np.asarray(errors, float)
         if not (np.all(np.isfinite(labels)) and np.all(np.isfinite(errors)) and np.isfinite(rv)):
             raise ValueError("non-finite input labels, errors or rv")
         lo, hi = self.emu.lo, self.emu.hi
-        mu = np.r_[labels, self.ba_prior[0], rv]
-        isig = 1 / np.r_[np.hypot(errors, floors), self.ba_prior[1], rv_err]
+        if initial is None and (element != "C" or vary == "abundance"):
+            initial = self.fit(spec, labels, errors, rv, rv_err, floors)["model"]
+        if initial is not None:
+            p0 = np.array([initial[k] for k in LABELS + ("rv",)], float)
+            if not np.all(np.isfinite(p0)): raise ValueError("non-finite value in the initial model")
+            p0[:6] = np.clip(p0[:6], lo, hi)
+        mu = np.delete(np.r_[labels, self.cfe_prior[0], self.ba_prior[0], rv], j)
+        isig = 1 / np.delete(np.r_[np.hypot(errors, floors), self.cfe_prior[1], self.ba_prior[1], rv_err], j)
         wave, f, w, sigv, B = self.prepare(spec, rv)
-        x, chi2, q, done, nit = self._scan(mu, isig, wave, f, w, sigv, B)
+        start = np.zeros(6) if initial is None else (np.delete(p0, j) - mu) / STEP
+        if vary == "all":
+            run = lambda v, q0: self._profile(j, self.emu.nets, v, q0, mu, isig, wave, f, w, sigv, B)
+        else:
+            run = lambda v, q0: (self._profile_fixed(j, self.emu.nets, v, p0, wave, f, w, sigv, B), q0, np.ones(len(v), bool), 1)
+        x, chi2, q, done, nit = self._scan(run, self.grids[element], start)
         used = w > 0; dof = int(used.sum()) - B.shape[1] - 1
-        out = summarize(x, chi2, max(1.0, chi2.min() / dof))
-        i = int(np.argmin(chi2)); p = mu + q[i] * STEP; p[:5] = np.clip(p[:5], lo[NUIS], hi[NUIS])
+        out = summarize(x, chi2, max(1.0, chi2.min() / dof), key)
+        i = int(np.argmin(chi2)); clip = lambda p: np.r_[np.clip(p[:5], lo[oth], hi[oth]), p[5]]
+        p = clip(mu + q[i] * STEP)
+        # the best fit lies between grid values, so the other parameters are interpolated to it
+        full = np.insert(clip(mu + np.array([np.interp(out[key], x, c) for c in q.T]) * STEP), j, out[key])
         noise = np.sqrt(np.maximum(1 / w[used] ** 2 - self.model_err ** 2, 1e-12))
-        ceiling = self.emu.cfe_ceiling(p[2])
-        out.update(chi2=float(chi2[i]), dof=dof, snr=float(np.median(f[used] / noise)),
-                   labels=dict(zip(("Teff", "logg", "FeH", "aFe", "BaFe"), map(float, p[:5]))), rv=float(p[5]),
-                   input_outside_grid=bool(np.any((labels < lo[:4]) | (labels > hi[:4]))),
-                   cfe_ceiling=ceiling, extrapolated=bool(out["cfe_hi"] > ceiling + 1e-6 and ceiling < hi[4] - 1e-6),
-                   converged=bool(done[i]), niter=nit, cfe_grid=x, chi2_grid=chi2)
+        ceiling = self.emu.cfe_ceiling(p[2] if element == "C" else full[2])
+        top = out["cfe_hi"] if element == "C" else full[4]
+        given = oth[oth < 4]                  # input labels that matter here
+        out.update(element=element, vary=vary, chi2=float(chi2[i]), dof=dof, snr=float(np.median(f[used] / noise)),
+                   labels=dict(zip((LABELS[k] for k in oth), map(float, p[:5]))), rv=float(p[5]),
+                   model=dict(zip(LABELS + ("rv",), map(float, full))),
+                   input_outside_grid=bool(np.any((labels < lo[:4])[given] | (labels > hi[:4])[given])),
+                   cfe_ceiling=ceiling, extrapolated=bool(top > ceiling + 1e-6 and ceiling < hi[4] - 1e-6),
+                   converged=bool(done[i]), niter=nit, chi2_grid=chi2)
+        out[key + "_grid"] = x
         return out
 
     def best_model(self, spec, result, rv):
-        """-> wave, data, model (continuum included) for plotting, with masked pixels as NaN data."""
+        """-> wave, data, model (continuum included) for plotting, with masked pixels as NaN data. `rv` as given to fit.
+
+        The continuum is solved again for the best fit (also for vary="abundance")."""
         wave, f, w, sigv, B = self.prepare(spec, rv)
-        p = np.r_[[result["labels"][k] for k in ("Teff", "logg", "FeH", "aFe", "BaFe")], result["rv"]]
-        m = self._model(self.emu.nets, p[None], np.array([result["cfe"]]), wave, sigv)[0][0]
+        p = np.array([result["model"][k] for k in LABELS + ("rv",)])
+        m = self._model(self.emu.nets, np.delete(p, 4)[None], p[4:5], wave, sigv)[0][0]
         c = self._continuum(m, f, w, B)[1]
         n = int((np.diff(wave) > 0).sum()) + 1                                      # drop the padding
         return wave[:n], np.where(w > 0, f, np.nan)[:n], np.asarray(m * (B @ c))[:n]
 
 
-def summarize(cfe, chi2, scale=1.0):
-    """Posterior summary (flat prior on [C/Fe] over the grid) of a chi^2 profile; chi^2 is divided by `scale`.
+def summarize(cfe, chi2, scale=1.0, key="cfe"):
+    """Posterior summary (flat prior on the abundance over the grid) of a chi^2 profile; chi^2 is divided by `scale`.
 
     chi^2 is interpolated linearly: a polynomial can undershoot next to a steep rise and invent a minimum.
     """
@@ -206,6 +266,6 @@ def summarize(cfe, chi2, scale=1.0):
         if c2 > 0:
             best += float(np.clip(-c1 / (2 * c2) * h, 0.5 * (cfe[k - 1] - cfe[k]), 0.5 * (cfe[k + 1] - cfe[k])))
     lo, hi = q(0.16), q(0.84)
-    return dict(cfe=best, cfe_lo=lo, cfe_hi=hi, cfe_err=0.5 * (hi - lo), cfe_ul95=q(0.95), cfe_ll95=q(0.05),
-                # a limit = the grid edge is not excluded at 2 sigma
-                is_upper_limit=bool(L[0] > np.exp(-2)), is_lower_limit=bool(L[-1] > np.exp(-2)))
+    return {key: best, key + "_lo": lo, key + "_hi": hi, key + "_err": 0.5 * (hi - lo), key + "_ul95": q(0.95), key + "_ll95": q(0.05),
+            # a limit = the grid edge is not excluded at 2 sigma
+            "is_upper_limit": bool(L[0] > np.exp(-2)), "is_lower_limit": bool(L[-1] > np.exp(-2))}

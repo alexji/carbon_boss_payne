@@ -1,31 +1,47 @@
 """Batch fits:  carbon-boss-payne input.csv output.csv --model model.npz [--nproc 8]
 input.csv columns: path,teff,logg,feh,afe,e_teff,e_logg,e_feh,e_afe,rv   (extra columns are ignored; rv in km/s,
-in the same frame as the wavelengths: heliocentric/barycentric for SDSS coadds)."""
+in the same frame as the wavelengths: heliocentric/barycentric for SDSS coadds).
+--elements C Fe alpha Ba measures several abundances. Carbon columns have no prefix (cfe, cfe_err, is_upper_limit, chi2, ...);
+the others are feh*, afe*, bafe*, with their own flags and fit quality (bafe_is_upper_limit, bafe_chi2, ...)."""
 import argparse, csv, os
 from multiprocessing import get_context
 
-KEYS = ["cfe", "cfe_lo", "cfe_hi", "cfe_err", "cfe_ul95", "cfe_ll95", "is_upper_limit", "is_lower_limit",
-        "extrapolated", "cfe_ceiling", "chi2", "dof", "snr", "rv", "input_outside_grid", "converged"]
+VALUE = ["", "_lo", "_hi", "_err", "_ul95", "_ll95"]
+KEYS = ["is_upper_limit", "is_lower_limit", "extrapolated", "cfe_ceiling", "chi2", "dof", "snr", "rv", "input_outside_grid",
+        "converged"]
 INPUT = ["path", "teff", "logg", "feh", "afe", "e_teff", "e_logg", "e_feh", "e_afe", "rv"]
-FIT = None
+FIT = OPT = None
 
 
-def _init(model, cores, threads):
+def _init(model, cores, elements, vary):
     """Pin each worker to its own cores. JAX sizes its thread pool from the CPU affinity when it first computes."""
-    global FIT
+    global FIT, OPT
+    OPT = elements, vary
     if cores is not None:
         i = cores.get(); os.sched_setaffinity(0, i)
     from . import Emulator, Fitter
     FIT = Fitter(Emulator(model))
 
 
+def _columns(element):
+    """(name in the output file, name in the result) of every column of one element."""
+    from .fit import ELEMENTS, others
+    from .model import LABELS
+    j, key = ELEMENTS[element]; pre = "" if element == "C" else key + "_"
+    return ([(key + v, key + v) for v in VALUE] + [(pre + k, k) for k in KEYS], [(pre + "fit_" + LABELS[i], LABELS[i]) for i in others(j)])
+
+
 def _run(row):
     from . import read_boss
     out = dict(path=row["path"], error="")
     try:
-        r = FIT.fit(read_boss(row["path"]), [float(row[k]) for k in ("teff", "logg", "feh", "afe")],
-                    [float(row["e_" + k]) for k in ("teff", "logg", "feh", "afe")], rv=float(row["rv"]))
-        out.update({k: r[k] for k in KEYS}); out.update({"fit_" + k: v for k, v in r["labels"].items()})
+        spec, (elements, vary) = read_boss(row["path"]), OPT
+        a = (spec, [float(row[k]) for k in ("teff", "logg", "feh", "afe")], [float(row["e_" + k]) for k in ("teff", "logg", "feh", "afe")])
+        rv = float(row["rv"]); first = FIT.fit(*a, rv=rv)         # carbon fit = initial model for everything else
+        for el in elements:
+            r = first if (el, vary) == ("C", "all") else FIT.fit(*a, rv=rv, element=el, vary=vary, initial=first["model"])
+            cols, fitted = _columns(el)
+            out.update({c: r[k] for c, k in cols}); out.update({c: r["labels"][k] for c, k in fitted})
     except Exception as e:                    # recorded per star, so one bad file does not stop the batch
         out["error"] = f"{type(e).__name__}: {e}"
     return out
@@ -38,7 +54,10 @@ def main(argv=None):
     ap.add_argument("--model", help="network weights (.npz); default: $CARBON_BOSS_PAYNE_MODEL")
     ap.add_argument("--nproc", type=int, default=1, help="number of worker processes")
     ap.add_argument("--threads", type=int, default=1, help="CPU cores per worker (Linux)")
-    a = ap.parse_args(argv)
+    ap.add_argument("--elements", nargs="+", default=["C"], choices=["C", "Fe", "alpha", "Ba"], help="abundances to measure")
+    ap.add_argument("--vary", default="all", choices=["all", "abundance"],
+                    help="all: refit everything at each abundance; abundance: keep the initial model and continuum fixed")
+    a = ap.parse_args(argv); a.elements = list(dict.fromkeys(a.elements))
     try:
         model = find_model(a.model)
     except FileNotFoundError as e:
@@ -55,9 +74,9 @@ def main(argv=None):
             ap.error(f"--nproc x --threads = {a.nproc * n}, but only {len(cpu)} CPU cores are available to this process")
         cores = ctx.Queue()
         for i in range(a.nproc): cores.put(cpu[i * n:(i + 1) * n])
-    fields = ["path"] + KEYS + ["fit_" + k for k in ("Teff", "logg", "FeH", "aFe", "BaFe")] + ["error"]
+    fields = ["path"] + [c for el in a.elements for part in _columns(el) for c, _ in part] + ["error"]
     bad = 0
-    with open(a.output, "w", newline="") as f, ctx.Pool(a.nproc, _init, (model, cores, a.threads)) as pool:
+    with open(a.output, "w", newline="") as f, ctx.Pool(a.nproc, _init, (model, cores, a.elements, a.vary)) as pool:
         w = csv.DictWriter(f, fields); w.writeheader()
         for r in pool.imap(_run, rows):
             bad += bool(r["error"]); w.writerow(r); f.flush()
