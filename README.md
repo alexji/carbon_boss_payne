@@ -17,17 +17,24 @@ CentOS 7) the newest jax has no wheels; these versions work with Python 3.12
 
     pip install --only-binary=:all: jax==0.7.0 jaxlib==0.7.0 numpy==2.2.6 astropy
 
-**Model file.** The network weights (`desi_v1_payne.npz`, 351 MB) are not in the repository. Copy the file to your
-machine, then pass its path or set
+**Model file.** The network weights are not in the repository. Copy one of these files to your machine:
 
-    export CARBON_BOSS_PAYNE_MODEL=/path/to/desi_v1_payne.npz
+| File | Network | Size | Time per star | Use |
+|---|---|---|---|---|
+| `boss_v2_w1000_d3.npz` | 3 layers of 1000 | 117 MB | 1.3 s | **recommended**; smallest emulator error |
+| `boss_v2_w300_d4.npz` | 4 layers of 300 | 34 MB | 0.7 s | faster; [C/Fe] nearly as good |
+| `desi_v1_payne.npz` | older set of 3x2000 networks | 351 MB | 8 s | only for comparison; smaller label range |
+
+Then pass its path or set
+
+    export CARBON_BOSS_PAYNE_MODEL=/path/to/boss_v2_w1000_d3.npz
 
 ## Example
 
 ```python
 from carbon_boss_payne import Emulator, Fitter, read_boss
 
-fitter = Fitter(Emulator("desi_v1_payne.npz"))        # or Emulator() with the environment variable
+fitter = Fitter(Emulator("boss_v2_w1000_d3.npz"))        # or Emulator() with the environment variable
 spec = read_boss("spec-1234-56789-0001.fits")
 r = fitter.fit(spec, labels=(4850, 1.9, -2.4, 0.35),  # Teff, logg, [Fe/H], [alpha/Fe]
                errors=(60, 0.10, 0.08, 0.05), rv=-112.0)
@@ -39,7 +46,7 @@ Create one `Fitter` and reuse it: the first fit includes the JAX compilation.
 
 ## Command line
 
-    carbon-boss-payne input.csv output.csv --model desi_v1_payne.npz --nproc 8
+    carbon-boss-payne input.csv output.csv --model boss_v2_w1000_d3.npz --nproc 8
 
 `input.csv` needs the columns `path,teff,logg,feh,afe,e_teff,e_logg,e_feh,e_afe,rv`; others are ignored. Each worker is
 pinned to its own CPU core (`--threads` for more cores per worker; Linux only). A star that fails gets a message in the
@@ -90,21 +97,46 @@ If both limit flags are set, the spectrum does not constrain carbon. `Fitter.fit
 
 ## Limitations
 
-- **Training range.** The current model (`desi_v1_payne.npz`) covers Teff 4000-8000 K, logg -0.5 to 5.5, [Fe/H] -4 to 0.5,
-  [alpha/Fe] -0.4 to 0.8. Its grid only contains [C/Fe] up to clip(-[Fe/H], 1, 3): +1 for [Fe/H] > -1, +2 at
-  [Fe/H] = -2, +3 at [Fe/H] < -3. (A model file marked `cfe_ceiling`="v2" covers at least +2 everywhere.) Above that the network extrapolates and `extrapolated` is set. Do not use those values
-  without checking the fit.
+- **Training range.** The `boss_v2` models cover Teff 3500-8000 K, logg -0.5 to 5.5, [Fe/H] -4 to 0.5 and [alpha/Fe] -0.4 to
+  0.8. Their grid contains [C/Fe] from -1 up to +2 for [Fe/H] > -2, up to -[Fe/H] below that, and up to +3 at [Fe/H] < -3.
+  (`desi_v1_payne.npz`: Teff above 4000 K, and only up to +1 for [Fe/H] > -1.) Above the limit the network
+  extrapolates and `extrapolated` is set. Do not use those values without checking the fit.
+- The model atmospheres are not carbon-enhanced, which matters most for cool stars with high [C/Fe]. No real star below 4000 K
+  has been tested.
 - The synthetic spectra are 1D LTE with [N/Fe] = 0. CN is masked near 4215 A because real nitrogen abundances vary.
 - [C/Fe] depends on the input stellar parameters; errors in them beyond the quoted priors are not included.
 - `cfe_err` covers noise, continuum and the input-label priors. It does **not** cover errors of the synthetic spectra or of
   the stellar-parameter scale, which dominate for real stars.
 - Upper limits assume a flat prior on [C/Fe]. They fail more often for the rare weak-lined stars with [C/Fe] > 2.
-- Speed per star on one 2.4 GHz core: about 8 s with `desi_v1_payne.npz`, 1.3 s with a 3x1000 network, 0.7 s with 3x300,
-  plus about 7 s of compilation per worker (more with `desi_v1_payne.npz`).
+- Times per star are for one 2.4 GHz core, plus about 7 s of compilation per worker.
 
 ## Accuracy
 
-### Synthetic spectra
+### Synthetic spectra, `boss_v2_w1000_d3.npz`
+
+600 held-out grid spectra (not emulator output, not used for training or model selection) from each of two sets, with BOSS
+pixels and resolution, a wavy continuum, and input labels perturbed by 100 K, 0.2, 0.1 and 0.1. "Old" is the original grid;
+"new" is the extension (Teff < 4000 K, and high [C/Fe] at [Fe/H] > -2). Stars flagged as limits are excluded from the
+offset, scatter, error and pull columns.
+
+| Set | S/N per pixel | Median offset | Scatter | Median `cfe_err` | Pull width | 95% upper limits that hold |
+|---|---|---|---|---|---|---|
+| old | 10 | +0.02 | 0.13 | 0.14 | 0.93 | 97% |
+| old | 20 | +0.01 | 0.09 | 0.09 | 1.01 | 95% |
+| old | 50 | +0.00 | 0.05 | 0.04 | 1.04 | 97% |
+| new | 10 | -0.00 | 0.08 | 0.09 | 0.90 | 98% |
+| new | 20 | -0.00 | 0.05 | 0.05 | 0.96 | 90% |
+| new | 50 | -0.00 | 0.03 | 0.02 | 1.10 | 76% |
+
+- In the new regions the older `desi_v1_payne.npz` has a scatter of 0.15 at S/N 50, 9 times its `cfe_err`: do not use it there.
+- Upper limits in the new set hold less often than 95%, but there are few of them (17 at S/N 50).
+- At S/N 50 the errors are up to 40% too small in some bins (for example [C/Fe] 0.5-1 in the new set).
+- Mean absolute emulator error over all wavelengths, untouched test spectra: 0.05% (old set), 0.15% (new set), 0.24% below
+  4000 K. For `boss_v2_w300_d4.npz`: 0.07%, 0.18%, 0.27%.
+
+![Recovery test](validation/results/v2_w1000_d3_ext/recovery.png)
+
+### Synthetic spectra, older `desi_v1_payne.npz`
 
 `desi_v1_payne.npz`, 500 held-out grid spectra (not emulator output) with BOSS pixels and resolution, a wavy continuum, and
 input labels perturbed by 100 K, 0.2, 0.1 and 0.1. These spectra were not used for training, but the held-out set they come
@@ -123,14 +155,24 @@ from was used to choose this network. Stars flagged as limits are excluded from 
 
 Results by [Fe/H], Teff and [C/Fe] are in `validation/results/`. To repeat the test (the spectra are not in this repository):
 
-    python validation/mock_recovery.py desi_v1_payne.npz STORE --out results --nproc 28
+    python validation/mock_recovery.py boss_v2_w1000_d3.npz STORE --out results --nproc 28
 
 ![Recovery test](validation/results/recovery.png)
 
 ### Real stars
 
 334 SDSS spectra with published [C/Fe] and MINESweeper parameters. Fitted minus published value, for stars not flagged as
-limits; scatter is 1.48 x MAD. "Order 8" is version 0.1, "order 16" is the current default.
+limits; scatter is 1.48 x MAD. The three networks agree, so the choice of network does not limit the accuracy.
+
+| Reference | Stars | `boss_v2_w1000_d3` | `boss_v2_w300_d4` | `desi_v1_payne` |
+|---|---|---|---|---|
+| APOGEE/GALAH | 102 | -0.03, 0.17 | -0.03, 0.17 | -0.03, 0.17 |
+| High resolution | 56 | +0.27, 0.18 | +0.26, 0.17 | +0.26, 0.18 |
+| Medium resolution | 116-118 | -0.20, 0.23 | -0.22, 0.24 | -0.20, 0.22 |
+
+(Each entry: median, scatter.) The rest of this section is for `desi_v1_payne`; the `boss_v2` numbers are nearly the same. With
+`boss_v2_w1000_d3`, a cut at [C/Fe] > 0.7 recovers 16 of 19 carbon-enhanced stars, and 11 of 151 others are above it.
+"Order 8" below is version 0.1, "order 16" is the current default.
 
 | Reference | Stars (order 8 / 16) | Median, order 8 | Scatter, order 8 | Median, order 16 | Scatter, order 16 |
 |---|---|---|---|---|---|
@@ -152,10 +194,6 @@ limits; scatter is 1.48 x MAD. "Order 8" is version 0.1, "order 16" is the curre
   to have high [C/Fe], so this is partly selection, but it is not explained fully.
 - Reduced chi^2 is about 0.4-0.5 at [Fe/H] < -1.5, probably because the listed noise is too high or correlated between
   pixels (the 0.5% model error is too small to cause it), and about 2 at [Fe/H] > -0.7, where the synthetic spectra fit worse.
-
-### Final network
-
-**To be filled in** when the final network is trained.
 
 ## Tests
 
