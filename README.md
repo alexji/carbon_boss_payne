@@ -70,8 +70,13 @@ prior of 0 +/- 1 (`Fitter(cfe_prior=...)`). [alpha/Fe], [C/Fe] and [Ba/Fe] are r
 ### [alpha/Fe] from Mg b only
 
 `element="alpha"` with the default fitter uses every line from 4000 to 5750 A, including the CH band, which depends on [alpha/Fe] through oxygen.
-`Fitter.mgb` fits only 5050-5450 A with its own continuum. The Mg b triplet dominates [alpha/Fe] there, but one [alpha/Fe] still
-scales all alpha elements, so weaker Ca and Ti lines in the range contribute.
+`Fitter.mgb` measures it from the Mg b triplet alone:
+
+1. An order-5 continuum is refitted to 5050-5450 A **without** 5150-5200 A, using the initial model. Its uncertainty is carried into the result
+   (`fix_continuum=True` turns that off; it makes little difference).
+2. The same pixels show how large the noise really is. If they scatter less than the listed errors, the errors are reduced (`noise_scale`; `measure_noise=False` turns
+   it off). An allowance is made for correlated pixels.
+3. [alpha/Fe] is fitted to 5150-5200 A only (rest frame, vacuum), with the usual priors on the other labels.
 
 ```python
 emulator = Emulator("boss_v2_w1000_d3.npz"); fitter, mgb = Fitter(emulator), Fitter.mgb(emulator)
@@ -242,34 +247,33 @@ Real stars: 666 spectra (617 from SEGUE with S/N > 20), `vary="all"`, fitted min
 
 #### Mg b only
 
-`Fitter.mgb`, `vary="all"`, started from the carbon fit (as in the command line). Full output: `validation/results/mgb/summary.txt`.
+`Fitter.mgb`, `vary="all"`, started from the carbon fit (as in the command line). Details: `validation/results/mgb/summary.txt`.
 
-Synthetic spectra: 400 held-out spectra with -3.6 < [Fe/H] < -1. "Measured" is the fraction not flagged as a limit; the next three columns use those only.
+Synthetic spectra: 400 held-out spectra with -3.6 < [Fe/H] < -1, limits included.
 
-| [Fe/H] | S/N | Measured | Scatter | Median error | Pull width | 95% upper / lower limits that hold |
-|---|---|---|---|---|---|---|
-| -3.6 to -2.5 | 20 | 5% | 0.17 | 0.21 | 0.92 | 94% / 96% |
-| -3.6 to -2.5 | 40 | 20% | 0.15 | 0.14 | 1.18 | 98% / 89% |
-| -3.6 to -2.5 | 80 | 33% | 0.13 | 0.10 | 1.26 | 91% / 91% |
-| -2.5 to -1 | 20 | 23% | 0.12 | 0.13 | 0.92 | 98% / 95% |
-| -2.5 to -1 | 40 | 46% | 0.11 | 0.09 | 1.09 | 96% / 91% |
-| -2.5 to -1 | 80 | 68% | 0.08 | 0.07 | 1.14 | 98% / 95% |
-
-Real stars, against published [Mg/Fe]:
-
-| Reference | Stars | Measured | Median offset | Scatter | Correlation |
+| [Fe/H] | S/N per pixel | Median `mgb_err` | Scatter | No constraint (both limit flags) | True value inside `mgb_ll95`-`mgb_ul95` (90% expected) |
 |---|---|---|---|---|---|
-| APOGEE, -1.5 < [Fe/H] < -1 | 73 | 73 | +0.11 | 0.04 | 0.79 |
-| APOGEE, [Fe/H] < -1.5 | 58 | 55 | +0.02 | 0.10 | 0.52 |
-| High resolution, [Fe/H] >= -2.5 | 9 | 3 | | | |
-| High resolution, [Fe/H] < -2.5 | 48 | 2 | | | |
+| -3.6 to -2.5 | 20 | 0.35 | 0.43 | 62% | 91% |
+| -3.6 to -2.5 | 40 | 0.27 | 0.30 | 27% | 89% |
+| -3.6 to -2.5 | 80 | 0.19 | 0.18 | 5% | 90% |
+| -2.5 to -1 | 20 | 0.28 | 0.33 | 30% | 92% |
+| -2.5 to -1 | 40 | 0.20 | 0.19 | 8% | 92% |
+| -2.5 to -1 | 80 | 0.14 | 0.12 | 1% | 92% |
 
-- **Below [Fe/H] = -2.5 this usually gives only a limit**, and often no constraint: 25 of the 48 stars have both limit flags set. Always check
-  `mgb_is_upper_limit` and `mgb_is_lower_limit`. The published [Mg/Fe] lies between `mgb_ll95` and `mgb_ul95` for 96% of the 57 high-resolution stars (90% expected).
-- There are too few high-resolution measurements to test the accuracy of the values themselves at low metallicity.
-- The offset has not been corrected. Against APOGEE it is +0.02 + 0.14 ([Fe/H] + 2); removing that line leaves a scatter of 0.06-0.08.
-  Without the correction, 71% of the APOGEE values lie inside the 90% interval; with it, 92%.
-- At S/N of 40 or more the errors are 10-25% too small.
+Real stars against published [Mg/Fe], limits included, after subtracting the median APOGEE offset of -0.07:
+
+| Reference | Stars | Median `mgb_err` | Median | Scatter | No constraint | Published value inside the 90% interval |
+|---|---|---|---|---|---|---|
+| APOGEE, -1.5 < [Fe/H] < -1 | 73 | 0.13 | +0.02 | 0.13 | 0 | 95% |
+| APOGEE, [Fe/H] < -1.5 | 58 | 0.15 | -0.02 | 0.14 | 0 | 86% |
+| High resolution, [Fe/H] >= -2.5 | 9 | 0.22 | +0.04 | 0.19 | 0 | 100% |
+| High resolution, [Fe/H] < -2.5 | 48 | 0.26 | +0.19 | 0.29 | 15 | 90% |
+
+- **Below [Fe/H] = -2.5 the values are unbiased only to about 0.2 and follow the published ones poorly from star to star.** Check the limit flags.
+- Why a visible line gives a weak constraint: at [Fe/H] = -3 (5100 K giant, BOSS resolution) a full dex in [Mg/Fe] changes the equivalent widths by 54 mA of 303
+  (the line near 5169 A, mostly iron), 87 of 186 (5174 A) and 162 of 199 (5185 A).
+- Continuum placement matters: with the other labels fixed, a 2% error in the surrounding continuum moved [alpha/Fe] by 0.2-0.6 in two real spectra.
+- The listed errors of the SDSS-V spectra tested here are too large: median `noise_scale` 0.61. For SEGUE it is about 0.85-0.95.
 
 To repeat the synthetic test of C, Fe, alpha and Ba (it does not include the Mg b fit): `python validation/abundance_recovery.py boss_v2_w1000_d3.npz STORE --out results --nproc 26`. Full tables
 are in `validation/results/abundances_*`.

@@ -21,14 +21,20 @@ others = lambda j: np.delete(np.arange(6), j)            # the labels optimized 
 # CN bands are masked by default: the training grid has [N/Fe]=0, so CN strength would bias carbon in N-rich stars.
 CN_MASK = ((4120., 4220.),)
 SKY_MASK = ((5570., 5590.),)                 # observed frame
-MGB_RANGE = (5050., 5450.)                   # Mg b and enough on both sides for a local continuum and [Fe/H]
+MGB_RANGE, MGB_WINDOW = (5050., 5450.), (5150., 5200.)     # local continuum; Mg b triplet (rest frame)
 
 
 class Fitter:
     def __init__(self, emulator, wrange=(4000., 5750.), mask=CN_MASK, sky=SKY_MASK, order=16, cfe=None, grids=None,
-                 model_err=0.005, niter=20, ba_prior=(0.0, 0.7), cfe_prior=(0.0, 1.0), sigma_v_max=130., sigma_v_min=45.):
+                 model_err=0.005, niter=20, ba_prior=(0.0, 0.7), cfe_prior=(0.0, 1.0), sigma_v_max=130., sigma_v_min=45.,
+                 window=None, fix_continuum=False, measure_noise=True):
         """cfe: coarse grid of [C/Fe]; grids: the same for any element, e.g. {"Ba": values}. Default: every 0.2 dex.
-        ba_prior, cfe_prior: mean and sigma for [Ba/Fe] and [C/Fe] while another abundance is measured."""
+        ba_prior, cfe_prior: mean and sigma for [Ba/Fe] and [C/Fe] while another abundance is measured.
+        window: (lo, hi) in the rest frame. Only these pixels are fitted. The other pixels of wrange set the continuum: it is
+            refitted to them with the initial model, and its uncertainty enters the fit unless fix_continuum=True.
+        measure_noise: with a window, reduce the listed noise if the other pixels scatter less about the model than it says."""
+        self.window, self.fix_continuum, self.measure_noise = window, fix_continuum, measure_noise
+        self.nextra = order + 1 if window else 0          # rows added to the data for the continuum, see _local
         self.wrange, self.mask, self.sky = tuple(wrange), tuple(mask), tuple(sky)
         # 1% margin = 3000 km/s for the Doppler shift and the LSF wings
         emulator = emulator.restrict(wrange[0] * 0.99, wrange[1] * 1.01)
@@ -60,8 +66,9 @@ class Fitter:
 
     @classmethod
     def mgb(cls, emulator, **kwargs):
-        """Fitter for [alpha/Fe] from the Mg b triplet: 5050-5450 A with its own order-5 continuum. Use element="alpha"."""
-        return cls(emulator, **{"wrange": MGB_RANGE, "order": 5, **kwargs})
+        """Fitter for [alpha/Fe] from the Mg b triplet, 5150-5200 A, after refitting an order-5 continuum to the rest of
+        5050-5450 A. Use element="alpha"."""
+        return cls(emulator, **{"wrange": MGB_RANGE, "order": 5, "window": MGB_WINDOW, **kwargs})
 
     # --- core -----------------------------------------------------------------------------------------------------
     def _model(self, nets, p, val, wave, sigv, j=4):
@@ -84,12 +91,41 @@ class Fitter:
         c = jnp.linalg.solve(M.T @ M + 1e-9 * jnp.eye(B.shape[1]), M.T @ (w * flux))
         return M, c
 
+    def _pin(self, m, value):
+        """Set the model in the added continuum rows (the last ones), where it does not depend on the labels."""
+        return m.at[..., m.shape[-1] - self.nextra:].set(value) if self.nextra else m
+
+    def _local(self, p, rv, wave, flux, w, sigv, B):
+        """Keep only the window, and add rows that hold the continuum at its fit to the other pixels (model p).
+
+        That fit gives coefficients c0 with inverse covariance G = R'R; the rows R c = R c0 add (c-c0)'G(c-c0) to chi^2."""
+        rest = wave / (1 + rv / C_KMS); inside = (rest > self.window[0]) & (rest < self.window[1])
+        nin, nout = int((inside & (w > 0)).sum()), int((~inside & (w > 0)).sum())
+        if nin < 20 or nout < 50: raise ValueError(f"only {nin} usable pixels in the window and {nout} around it")
+        m = np.asarray(self._model(self.emu.nets, np.delete(p, 4)[None], p[4:5], wave, sigv)[0][0])
+        def continuum(w):
+            M = (np.where(inside, 0.0, w) * m)[:, None] * B; G = M.T @ M + 1e-9 * np.eye(B.shape[1])
+            return G, np.linalg.solve(G, M.T @ (w * flux))
+        G, c0 = continuum(w); scale = 1.0
+        if self.measure_noise:
+            var = 1 / np.where(w > 0, w, 1.0) ** 2 - self.model_err ** 2; use = (w > 0) & ~inside
+            z = np.where(use, (flux - m * (B @ c0)) / np.sqrt(np.maximum(var, 1e-12)), 0.0)
+            s2 = (z ** 2).sum() / (nout - B.shape[1])
+            # resampled pixels are correlated: noise averaged over a line is larger than the pixel scatter suggests
+            rho = sum((z[l:] * z[:-l]).sum() / max((use[l:] & use[:-l]).sum(), 1) for l in (1, 2, 3)) / ((z ** 2).sum() / nout)
+            scale = float(np.clip(np.sqrt(s2 * np.clip(1 + 2 * rho, 1.0, 3.0)), 0.3, 1.0))
+            w = np.where(w > 0, 1 / np.sqrt(var * scale ** 2 + self.model_err ** 2), 0.0); G, c0 = continuum(w)
+        R = np.linalg.cholesky(G).T * (1e3 if self.fix_continuum else 1.0)
+        n = self.nextra; add = lambda a, v: np.concatenate([a, np.full(n, v)])
+        return [add(wave, wave[-1]), np.r_[flux, R @ c0], add(np.where(inside, w, 0.0), 1.0), add(sigv, 60.0), np.r_[B, R]], nin, scale
+
     def _fixed(self, j, nets, val, p, wave, flux, w, sigv, B):
         """chi^2 for the values `val` of label j; p (all 6 labels, rv) and the best continuum for p stay fixed."""
         self.ncompile += 1
         q = jnp.delete(p, j)
-        m = self._model(nets, q[None], p[j][None], wave, sigv, j)[0][0]
-        cont = B @ self._continuum(m, flux, w, B)[1]
+        m = self._pin(self._model(nets, q[None], p[j][None], wave, sigv, j)[0][0], 1.0)
+        wc = w.at[:len(w) - self.nextra].set(0.0) if self.nextra else w      # with a window: continuum from outside it
+        cont = B @ self._continuum(m, flux, wc, B)[1]; w = self._pin(w, 0.0)
         lab = jnp.tile(p[:6], (len(val), 1)).at[:, j].set(val); f = self.emu.evaluate_jac(nets, lab, False)[0]
         k, a = self.emu._kernel(wave, p[6], sigv, self.nhalf)[:2]
         return jax.vmap(lambda y: ((w * (flux - (a * y[k]).sum(1) * cont)) ** 2).sum())(f)
@@ -114,7 +150,7 @@ class Fitter:
             return r @ r + (q * T) @ (q * T), J @ r + q * T ** 2, J @ J.T + jnp.diag(T ** 2)
 
         def evaluate(q):
-            m, dm = self._model(nets, mu + q * STEP, val, wave, sigv, j)
+            m, dm = self._model(nets, mu + q * STEP, val, wave, sigv, j); m, dm = self._pin(m, 1.0), self._pin(dm, 0.0)
             return jax.vmap(one)(m, dm, q)
 
         def step(s):
@@ -168,7 +204,7 @@ class Fitter:
         good &= (rest > self.emu.wave[0] * 1.002) & (rest < self.emu.wave[-1] * 0.998)
         for lo, hi in self.mask: good &= ~((rest > lo) & (rest < hi))
         for lo, hi in self.sky: good &= ~((wave > lo) & (wave < hi))
-        if good.sum() < 200:
+        if good.sum() < 200 and not self.window:
             raise ValueError(f"only {int(good.sum())} usable pixels")
         if sigv[good].max() > self.sigma_v_max:
             raise ValueError(f"LSF sigma {sigv[good].max():.0f} km/s exceeds sigma_v_max={self.sigma_v_max}")
@@ -194,7 +230,8 @@ class Fitter:
         vary: "all" re-optimizes the other labels, velocity and continuum at every abundance; "abundance" keeps them at
             the initial model, so the errors are conditional on it.
         initial: dict with Teff, logg, FeH, aFe, CFe, BaFe, rv (e.g. "model" of an earlier result for this spectrum), used
-            as the fixed model or as the starting point. By default it is the result of a carbon fit with vary="all".
+            as the fixed model or as the starting point. By default it is the result of a carbon fit with vary="all"; with
+            a window, the input labels.
 
         Returns a dict. With KEY = cfe, feh, afe or bafe: KEY (best fit), KEY_lo, KEY_hi (68%), KEY_err, KEY_ul95, KEY_ll95,
         and the profile (KEY_grid, chi2_grid); is_upper_limit, is_lower_limit, extrapolated, chi2, dof, snr, `labels` (the
@@ -207,6 +244,8 @@ class Fitter:
         if not (np.all(np.isfinite(labels)) and np.all(np.isfinite(errors)) and np.isfinite(rv)):
             raise ValueError("non-finite input labels, errors or rv")
         lo, hi = self.emu.lo, self.emu.hi
+        if initial is None and self.window:   # too little information here for a carbon fit
+            initial = dict(zip(LABELS + ("rv",), (*labels, self.cfe_prior[0], self.ba_prior[0], rv)))
         if initial is None and (element != "C" or vary == "abundance"):
             initial = self.fit(spec, labels, errors, rv, rv_err, floors)["model"]
         if initial is not None:
@@ -216,13 +255,16 @@ class Fitter:
         mu = np.delete(np.r_[labels, self.cfe_prior[0], self.ba_prior[0], rv], j)
         isig = 1 / np.delete(np.r_[np.hypot(errors, floors), self.cfe_prior[1], self.ba_prior[1], rv_err], j)
         wave, f, w, sigv, B = self.prepare(spec, rv)
+        if self.window: (wave, f, w, sigv, B), nin, scale = self._local(p0, rv, wave, f, w, sigv, B)
         start = np.zeros(6) if initial is None else (np.delete(p0, j) - mu) / STEP
         if vary == "all":
             run = lambda v, q0: self._profile(j, self.emu.nets, v, q0, mu, isig, wave, f, w, sigv, B)
         else:
             run = lambda v, q0: (self._profile_fixed(j, self.emu.nets, v, p0, wave, f, w, sigv, B), q0, np.ones(len(v), bool), 1)
         x, chi2, q, done, nit = self._scan(run, self.grids[element], start)
-        used = w > 0; dof = int(used.sum()) - B.shape[1] - 1
+        used = w > 0
+        if self.window: used[-self.nextra:] = False; dof = nin - 1
+        else: dof = int(used.sum()) - B.shape[1] - 1
         out = summarize(x, chi2, max(1.0, chi2.min() / dof), key)
         i = int(np.argmin(chi2)); clip = lambda p: np.r_[np.clip(p[:5], lo[oth], hi[oth]), p[5]]
         p = clip(mu + q[i] * STEP)
@@ -239,6 +281,7 @@ class Fitter:
                    cfe_ceiling=ceiling, extrapolated=bool(top > ceiling + 1e-6 and ceiling < hi[4] - 1e-6),
                    converged=bool(done[i]), niter=nit, chi2_grid=chi2)
         out[key + "_grid"] = x
+        if self.window: out["noise_scale"] = scale
         return out
 
     def best_model(self, spec, result, rv):

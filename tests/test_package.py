@@ -136,13 +136,21 @@ def test_fixed_model_chi2(files):
 
 
 def test_mgb(files):
-    """The Mg b fitter uses only its own range and recovers [alpha/Fe] there."""
-    e = Emulator(files / "one.npz"); f = Fitter.mgb(e); s = star(e, TRUTH); a = ([5080., 2.15, -1.9, 0.25], [80., 0.15, 0.1, 0.05])
-    init = dict(zip(LABELS + ("rv",), [*a[0], 0., 0., 75.])); r = f.fit(s, *a, rv=75., element="alpha", initial=init)
-    assert r["converged"] and abs(r["afe"] - TRUTH[3]) < 4 * r["afe_err"] and 0.8 < r["chi2"] / r["dof"] < 1.2
-    out = (s["wave"] < 5050) | (s["wave"] > 5450); s["flux"] = np.where(out, 0.1, s["flux"])
-    assert f.fit(s, *a, rv=75., element="alpha", initial=init)["afe"] == r["afe"]
-    assert Fitter.mgb(e, order=3).order == 3
+    """Only 5150-5200 A is fitted; the rest of 5050-5450 A sets the continuum and the noise level."""
+    e = Emulator(files / "one.npz"); f = Fitter.mgb(e, measure_noise=False); s = star(e, TRUTH, snr=200); a = ([5080., 2.15, -1.9, 0.25], [80., 0.15, 0.1, 0.05])
+    init = dict(zip(LABELS + ("rv",), TRUTH + [80.])); fit = lambda f, s, **k: f.fit(s, *a, rv=80., element="alpha", **{"initial": init, **k})
+    r = fit(f, s); rest = s["wave"] / (1 + 80. / C_KMS); inside = (rest > 5150) & (rest < 5200)
+    assert r["converged"] and abs(r["afe"] - TRUTH[3]) < 4 * r["afe_err"] and -0.35 < r["afe"] < 0.75 and r["dof"] == inside.sum() - 1
+    change = lambda k, c: {**s, "flux": np.where(k, s["flux"] * c, s["flux"])}
+    assert fit(f, change((s["wave"] < 5050) | (s["wave"] > 5450), 0.1))["afe"] == r["afe"]         # not used at all
+    c = 1 + (s["wave"] - 5250) / 1000; tilt = fit(f, {**change(True, c), "ivar": s["ivar"] / c ** 2}); assert abs(tilt["afe"] - r["afe"]) < 0.1 * r["afe_err"]
+    one = [fit(f, x, vary="abundance")["afe"] for x in (s, change(~inside, 0.98))]; assert abs(one[1] - one[0]) > 0.1    # the continuum comes from outside
+    fixed = fit(Fitter.mgb(e, measure_noise=False, fix_continuum=True), s); assert fixed["afe_err"] <= r["afe_err"] * 1.02
+    assert np.isfinite(fit(f, s, vary="abundance")["afe"]) and np.isfinite(fit(f, s, initial=None)["afe"])
+    # listed errors twice too large: found from the other pixels
+    s = star(e, TRUTH, snr=50); n = Fitter.mgb(e); good, big = fit(n, s), fit(n, {**s, "ivar": np.asarray(s["ivar"]) / 4})
+    assert good["noise_scale"] > 0.8 and 0.4 < big["noise_scale"] < 0.7 and big["afe_err"] < fit(f, {**s, "ivar": np.asarray(s["ivar"]) / 4})["afe_err"]
+    with pytest.raises(ValueError, match="window"): fit(f, {**s, "ivar": np.where(inside, 0., s["ivar"])})
 
 
 def test_bad_options(files):

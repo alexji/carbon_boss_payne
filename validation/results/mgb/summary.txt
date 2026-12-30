@@ -1,25 +1,33 @@
-APOGEE zero point +0.018 +0.136*([Fe/H]+2)
-HR all    stars  57 measured   5 (upper only 5, lower only 22, both 25) | raw -0.08 sc 0.17 | corr -0.10 sc 0.20 | const 0.00 | r -0.81±0.21 | err 0.19 pull 0.81
-HR >=-2.5 stars   9 measured   3 (upper only 2, lower only 4, both 0) | raw -0.08 sc 0.17 | corr -0.11 sc 0.18 | const 0.00 | r -0.86±nan | err 0.19 pull 0.81
-HR <-2.5  stars  48 measured   2 (upper only 3, lower only 18, both 25) | raw -0.01 sc 0.17 | corr +0.03 sc 0.18 | const 0.05 | r nan±nan | err 0.20 pull 0.83
-AP <-1.5  stars  58 measured  55 (upper only 1, lower only 2, both 0) | raw +0.02 sc 0.10 | corr +0.00 sc 0.08 | const 0.10 | r 0.52±0.10 | err 0.10 pull 0.69
-AP >=-1.5 stars  73 measured  73 (upper only 0, lower only 0, both 0) | raw +0.11 sc 0.04 | corr +0.01 sc 0.06 | const 0.07 | r 0.79±0.05 | err 0.07 pull 0.42
-{20: 19.544606217304263, 40: 39.18065696581141, 80: 78.44326468787224}
+APOGEE zero point -0.084 +0.043*([Fe/H]+2)
+HR all    stars  57 measured   9 (upper only 6, lower only 27, both 15) | raw -0.08 sc 0.09 | corr +0.02 sc 0.10 | const 0.06 | r 0.58±0.15 | err 0.22 pull 0.42
+HR >=-2.5 stars   9 measured   5 (upper only 1, lower only 3, both 0) | raw -0.02 sc 0.19 | corr +0.05 sc 0.19 | const 0.06 | r 0.49±0.28 | err 0.23 pull 0.76
+HR <-2.5  stars  48 measured   4 (upper only 5, lower only 24, both 15) | raw -0.11 sc 0.05 | corr -0.01 sc 0.04 | const 0.05 | r 0.91±nan | err 0.20 pull 0.20
+AP <-1.5  stars  58 measured  53 (upper only 4, lower only 1, both 0) | raw -0.09 sc 0.13 | corr -0.01 sc 0.12 | const 0.10 | r 0.29±0.12 | err 0.15 pull 0.74
+AP >=-1.5 stars  73 measured  71 (upper only 0, lower only 2, both 0) | raw -0.05 sc 0.12 | corr -0.00 sc 0.12 | const 0.07 | r 0.62±0.06 | err 0.13 pull 0.79
+{20: 19.237695450311957, 40: 38.61817266827002, 80: 77.57717893328409}
 mock: errors 0
-LL hold 0.96 n 76 | Fe -3.6..-2.5 SN 20 n 117 measured 0.05 | med +0.08 sc 0.17 err 0.21 pull 0.92 r 0.42 | 95% UL hold (UL stars) 0.94 n 85
-LL hold 0.89 n 62 | Fe -3.6..-2.5 SN 40 n 117 measured 0.20 | med +0.04 sc 0.15 err 0.14 pull 1.18 r 0.74 | 95% UL hold (UL stars) 0.98 n 62
-LL hold 0.91 n 35 | Fe -3.6..-2.5 SN 80 n 117 measured 0.33 | med +0.01 sc 0.13 err 0.10 pull 1.26 r 0.74 | 95% UL hold (UL stars) 0.91 n 45
-LL hold 0.95 n 131 | Fe -2.5..-1.0 SN 20 n 283 measured 0.23 | med -0.04 sc 0.12 err 0.13 pull 0.92 r 0.77 | 95% UL hold (UL stars) 0.98 n 124
-LL hold 0.91 n 74 | Fe -2.5..-1.0 SN 40 n 283 measured 0.46 | med -0.02 sc 0.11 err 0.09 pull 1.09 r 0.87 | 95% UL hold (UL stars) 0.96 n 84
-LL hold 0.95 n 41 | Fe -2.5..-1.0 SN 80 n 283 measured 0.68 | med +0.00 sc 0.08 err 0.07 pull 1.14 r 0.91 | 95% UL hold (UL stars) 0.98 n 51
+-3.6 -2.5 20 measured 0
+LL hold 0.91 n 77 | Fe -3.6..-2.5 SN 40 n 117 measured 0.09 | med -0.04 sc 0.14 err 0.23 pull 0.69 r 0.59 | 95% UL hold (UL stars) 0.97 n 62
+LL hold 0.92 n 48 | Fe -3.6..-2.5 SN 80 n 117 measured 0.22 | med -0.02 sc 0.15 err 0.18 pull 0.87 r 0.78 | 95% UL hold (UL stars) 0.96 n 49
+LL hold 0.96 n 190 | Fe -2.5..-1.0 SN 20 n 283 measured 0.05 | med -0.11 sc 0.18 err 0.23 pull 0.82 r 0.27 | 95% UL hold (UL stars) 0.96 n 165
+LL hold 0.96 n 134 | Fe -2.5..-1.0 SN 40 n 283 measured 0.19 | med -0.05 sc 0.14 err 0.19 pull 0.77 r 0.62 | 95% UL hold (UL stars) 0.96 n 118
+LL hold 0.98 n 91 | Fe -2.5..-1.0 SN 80 n 283 measured 0.43 | med -0.00 sc 0.11 err 0.15 pull 0.93 r 0.65 | 95% UL hold (UL stars) 1.00 n 71
 limits on real stars, with the APOGEE zero point removed
-HR UL hold raw 4/5 corr 5/5 | LL hold raw 22/22 corr 21/22 | all: ref inside 90% interval raw 0.96 corr 0.98 | ll95-ref -0.45
-HR SNR>40 UL hold raw 0/1 corr 1/1 | LL hold raw 4/4 corr 3/4 | all: ref inside 90% interval raw 0.92 corr 0.92 | ll95-ref -0.27
-AP UL hold raw 1/1 corr 1/1 | LL hold raw 1/2 corr 1/2 | all: ref inside 90% interval raw 0.71 corr 0.92 | ll95-ref -0.08
-M13 97 measured 69 med 0.27 sc 0.10 err 0.11
-M15 32 measured 23 med 0.23 sc 0.10 err 0.16
-M2 31 measured 29 med 0.25 sc 0.10 err 0.14
-M3 71 measured 55 med 0.26 sc 0.08 err 0.08
-M53 8 measured 2 
+HR UL hold raw 5/6 corr 5/6 | LL hold raw 26/27 corr 22/27 | all: ref inside 90% interval raw 0.95 corr 0.89 | ll95-ref -0.34
+HR SNR>40 UL hold raw 2/3 corr 2/3 | LL hold raw 2/3 corr 1/3 | all: ref inside 90% interval raw 0.85 corr 0.77 | ll95-ref -0.03
+AP UL hold raw 2/4 corr 4/4 | LL hold raw 2/3 corr 2/3 | all: ref inside 90% interval raw 0.89 corr 0.92 | ll95-ref -0.17
+M13 97 measured 48 med 0.18 sc 0.14 err 0.15
+M15 32 measured 13 med 0.20 sc 0.11 err 0.18
+M2 31 measured 21 med 0.16 sc 0.06 err 0.20
+M3 71 measured 46 med 0.13 sc 0.12 err 0.15
+M53 8 measured 0 
 M92 3 measured 1 
-NGC5053 17 measured 12 med 0.28 sc 0.13 err 0.13
+NGC5053 17 measured 9 med 0.17 sc 0.13 err 0.19
+== noise zero -0.07 {'apogee': 0.84, 'cluster': 0.96, 'highres': 0.62}
+  HR<-2.5         n 48 measured  4 both-limits 15 edge  8 | err med 0.26, <.25: 21 | all: +0.19 sc 0.29 | err<.25&in: n 16 +0.19 sc 0.27 pull 1.30 r -0.12 | in 90%: 0.94 (zp 0.90)
+  HR<-2.5 S/N>40  n 12 measured  3 both-limits  3 edge  0 | err med 0.23, <.25: 7 | all: -0.00 sc 0.30 | err<.25&in: n 7 -0.00 sc 0.16 pull 0.76 r -0.26 | in 90%: 0.83 (zp 0.75)
+  HR>-2.5         n  9 measured  5 both-limits  0 edge  0 | err med 0.22, <.25: 9 | all: +0.04 sc 0.19 | err<.25&in: n 9 +0.04 sc 0.19 pull 0.76 r 0.79 | in 90%: 1.00 (zp 1.00)
+  AP<-1.5         n 58 measured 53 both-limits  0 edge  2 | err med 0.15, <.25: 57 | all: -0.02 sc 0.14 | err<.25&in: n 55 -0.02 sc 0.13 pull 0.76 r 0.32 | in 90%: 0.86 (zp 0.86)
+  AP>-1.5         n 73 measured 71 both-limits  0 edge  0 | err med 0.13, <.25: 73 | all: +0.02 sc 0.13 | err<.25&in: n 73 +0.02 sc 0.13 pull 0.80 r 0.65 | in 90%: 0.90 (zp 0.95)
+   GC-1.5 199 measured 115 median 0.20 sc 0.18 err 0.18 pull 0.92
+   GC-2.3 60 measured 23 median 0.23 sc 0.21 err 0.21 pull 0.91

@@ -3,7 +3,7 @@ input.csv columns: path,teff,logg,feh,afe,e_teff,e_logg,e_feh,e_afe,rv   (extra 
 in the same frame as the wavelengths: heliocentric/barycentric for SDSS coadds).
 --elements C Fe alpha Ba measures several abundances. Carbon columns have no prefix (cfe, cfe_err, is_upper_limit, chi2, ...);
 the others are feh*, afe*, bafe*, with their own flags and fit quality (bafe_is_upper_limit, bafe_chi2, ...).
---elements Mgb adds mgb*: [alpha/Fe] from 5050-5450 A only, where the Mg b triplet dominates it."""
+--elements Mgb adds mgb*: [alpha/Fe] from the Mg b triplet, 5150-5200 A, with a local continuum."""
 import argparse, csv, os
 from multiprocessing import get_context
 
@@ -31,7 +31,7 @@ def _columns(element):
     from .model import LABELS
     j, key = ELEMENTS["alpha" if element == "Mgb" else element]; name = "mgb" if element == "Mgb" else key
     pre = "" if element == "C" else name + "_"
-    return ([(name + v, key + v) for v in VALUE] + [(pre + k, k) for k in KEYS], [(pre + "fit_" + LABELS[i], LABELS[i]) for i in others(j)])
+    return ([(name + v, key + v) for v in VALUE] + [(pre + k, k) for k in KEYS + ["noise_scale"] * (element == "Mgb")], [(pre + "fit_" + LABELS[i], LABELS[i]) for i in others(j)])
 
 
 def _run(row):
