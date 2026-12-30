@@ -4,4 +4,4 @@ from .model import Emulator, LABELS          # noqa: E402
 from .fit import Fitter                      # noqa: E402
 from .io import read_boss                    # noqa: E402
 __all__ = ["Emulator", "Fitter", "read_boss", "LABELS"]
-__version__ = "0.4.0"
+__version__ = "0.5.0"

@@ -21,6 +21,7 @@ others = lambda j: np.delete(np.arange(6), j)            # the labels optimized 
 # CN bands are masked by default: the training grid has [N/Fe]=0, so CN strength would bias carbon in N-rich stars.
 CN_MASK = ((4120., 4220.),)
 SKY_MASK = ((5570., 5590.),)                 # observed frame
+MGB_RANGE = (5050., 5450.)                   # Mg b and enough on both sides for a local continuum and [Fe/H]
 
 
 class Fitter:
@@ -56,6 +57,11 @@ class Fitter:
         self.ncompile = 0
         self._profile = jax.jit(self._all, static_argnums=0)
         self._profile_fixed = jax.jit(self._fixed, static_argnums=0)
+
+    @classmethod
+    def mgb(cls, emulator, **kwargs):
+        """Fitter for [alpha/Fe] from the Mg b triplet: 5050-5450 A with its own order-5 continuum. Use element="alpha"."""
+        return cls(emulator, **{"wrange": MGB_RANGE, "order": 5, **kwargs})
 
     # --- core -----------------------------------------------------------------------------------------------------
     def _model(self, nets, p, val, wave, sigv, j=4):

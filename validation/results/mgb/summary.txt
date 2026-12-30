@@ -1,0 +1,25 @@
+APOGEE zero point +0.018 +0.136*([Fe/H]+2)
+HR all    stars  57 measured   5 (upper only 5, lower only 22, both 25) | raw -0.08 sc 0.17 | corr -0.10 sc 0.20 | const 0.00 | r -0.81±0.21 | err 0.19 pull 0.81
+HR >=-2.5 stars   9 measured   3 (upper only 2, lower only 4, both 0) | raw -0.08 sc 0.17 | corr -0.11 sc 0.18 | const 0.00 | r -0.86±nan | err 0.19 pull 0.81
+HR <-2.5  stars  48 measured   2 (upper only 3, lower only 18, both 25) | raw -0.01 sc 0.17 | corr +0.03 sc 0.18 | const 0.05 | r nan±nan | err 0.20 pull 0.83
+AP <-1.5  stars  58 measured  55 (upper only 1, lower only 2, both 0) | raw +0.02 sc 0.10 | corr +0.00 sc 0.08 | const 0.10 | r 0.52±0.10 | err 0.10 pull 0.69
+AP >=-1.5 stars  73 measured  73 (upper only 0, lower only 0, both 0) | raw +0.11 sc 0.04 | corr +0.01 sc 0.06 | const 0.07 | r 0.79±0.05 | err 0.07 pull 0.42
+{20: 19.544606217304263, 40: 39.18065696581141, 80: 78.44326468787224}
+mock: errors 0
+LL hold 0.96 n 76 | Fe -3.6..-2.5 SN 20 n 117 measured 0.05 | med +0.08 sc 0.17 err 0.21 pull 0.92 r 0.42 | 95% UL hold (UL stars) 0.94 n 85
+LL hold 0.89 n 62 | Fe -3.6..-2.5 SN 40 n 117 measured 0.20 | med +0.04 sc 0.15 err 0.14 pull 1.18 r 0.74 | 95% UL hold (UL stars) 0.98 n 62
+LL hold 0.91 n 35 | Fe -3.6..-2.5 SN 80 n 117 measured 0.33 | med +0.01 sc 0.13 err 0.10 pull 1.26 r 0.74 | 95% UL hold (UL stars) 0.91 n 45
+LL hold 0.95 n 131 | Fe -2.5..-1.0 SN 20 n 283 measured 0.23 | med -0.04 sc 0.12 err 0.13 pull 0.92 r 0.77 | 95% UL hold (UL stars) 0.98 n 124
+LL hold 0.91 n 74 | Fe -2.5..-1.0 SN 40 n 283 measured 0.46 | med -0.02 sc 0.11 err 0.09 pull 1.09 r 0.87 | 95% UL hold (UL stars) 0.96 n 84
+LL hold 0.95 n 41 | Fe -2.5..-1.0 SN 80 n 283 measured 0.68 | med +0.00 sc 0.08 err 0.07 pull 1.14 r 0.91 | 95% UL hold (UL stars) 0.98 n 51
+limits on real stars, with the APOGEE zero point removed
+HR UL hold raw 4/5 corr 5/5 | LL hold raw 22/22 corr 21/22 | all: ref inside 90% interval raw 0.96 corr 0.98 | ll95-ref -0.45
+HR SNR>40 UL hold raw 0/1 corr 1/1 | LL hold raw 4/4 corr 3/4 | all: ref inside 90% interval raw 0.92 corr 0.92 | ll95-ref -0.27
+AP UL hold raw 1/1 corr 1/1 | LL hold raw 1/2 corr 1/2 | all: ref inside 90% interval raw 0.71 corr 0.92 | ll95-ref -0.08
+M13 97 measured 69 med 0.27 sc 0.10 err 0.11
+M15 32 measured 23 med 0.23 sc 0.10 err 0.16
+M2 31 measured 29 med 0.25 sc 0.10 err 0.14
+M3 71 measured 55 med 0.26 sc 0.08 err 0.08
+M53 8 measured 2 
+M92 3 measured 1 
+NGC5053 17 measured 12 med 0.28 sc 0.13 err 0.13

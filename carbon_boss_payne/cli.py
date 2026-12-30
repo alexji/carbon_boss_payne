@@ -2,7 +2,8 @@
 input.csv columns: path,teff,logg,feh,afe,e_teff,e_logg,e_feh,e_afe,rv   (extra columns are ignored; rv in km/s,
 in the same frame as the wavelengths: heliocentric/barycentric for SDSS coadds).
 --elements C Fe alpha Ba measures several abundances. Carbon columns have no prefix (cfe, cfe_err, is_upper_limit, chi2, ...);
-the others are feh*, afe*, bafe*, with their own flags and fit quality (bafe_is_upper_limit, bafe_chi2, ...)."""
+the others are feh*, afe*, bafe*, with their own flags and fit quality (bafe_is_upper_limit, bafe_chi2, ...).
+--elements Mgb adds mgb*: [alpha/Fe] from 5050-5450 A only, where the Mg b triplet dominates it."""
 import argparse, csv, os
 from multiprocessing import get_context
 
@@ -10,25 +11,27 @@ VALUE = ["", "_lo", "_hi", "_err", "_ul95", "_ll95"]
 KEYS = ["is_upper_limit", "is_lower_limit", "extrapolated", "cfe_ceiling", "chi2", "dof", "snr", "rv", "input_outside_grid",
         "converged"]
 INPUT = ["path", "teff", "logg", "feh", "afe", "e_teff", "e_logg", "e_feh", "e_afe", "rv"]
-FIT = OPT = None
+FIT = MGB = OPT = None
 
 
 def _init(model, cores, elements, vary):
     """Pin each worker to its own cores. JAX sizes its thread pool from the CPU affinity when it first computes."""
-    global FIT, OPT
+    global FIT, MGB, OPT
     OPT = elements, vary
     if cores is not None:
         i = cores.get(); os.sched_setaffinity(0, i)
     from . import Emulator, Fitter
-    FIT = Fitter(Emulator(model))
+    emulator = Emulator(model); FIT = Fitter(emulator)
+    MGB = Fitter.mgb(emulator) if "Mgb" in elements else None
 
 
 def _columns(element):
     """(name in the output file, name in the result) of every column of one element."""
     from .fit import ELEMENTS, others
     from .model import LABELS
-    j, key = ELEMENTS[element]; pre = "" if element == "C" else key + "_"
-    return ([(key + v, key + v) for v in VALUE] + [(pre + k, k) for k in KEYS], [(pre + "fit_" + LABELS[i], LABELS[i]) for i in others(j)])
+    j, key = ELEMENTS["alpha" if element == "Mgb" else element]; name = "mgb" if element == "Mgb" else key
+    pre = "" if element == "C" else name + "_"
+    return ([(name + v, key + v) for v in VALUE] + [(pre + k, k) for k in KEYS], [(pre + "fit_" + LABELS[i], LABELS[i]) for i in others(j)])
 
 
 def _run(row):
@@ -39,7 +42,9 @@ def _run(row):
         a = (spec, [float(row[k]) for k in ("teff", "logg", "feh", "afe")], [float(row["e_" + k]) for k in ("teff", "logg", "feh", "afe")])
         rv = float(row["rv"]); first = FIT.fit(*a, rv=rv)         # carbon fit = initial model for everything else
         for el in elements:
-            r = first if (el, vary) == ("C", "all") else FIT.fit(*a, rv=rv, element=el, vary=vary, initial=first["model"])
+            if (el, vary) == ("C", "all"): r = first
+            elif el == "Mgb": r = MGB.fit(*a, rv=rv, element="alpha", vary=vary, initial=first["model"])
+            else: r = FIT.fit(*a, rv=rv, element=el, vary=vary, initial=first["model"])
             cols, fitted = _columns(el)
             out.update({c: r[k] for c, k in cols}); out.update({c: r["labels"][k] for c, k in fitted})
     except Exception as e:                    # recorded per star, so one bad file does not stop the batch
@@ -54,7 +59,7 @@ def main(argv=None):
     ap.add_argument("--model", help="network weights (.npz); default: $CARBON_BOSS_PAYNE_MODEL")
     ap.add_argument("--nproc", type=int, default=1, help="number of worker processes")
     ap.add_argument("--threads", type=int, default=1, help="CPU cores per worker (Linux)")
-    ap.add_argument("--elements", nargs="+", default=["C"], choices=["C", "Fe", "alpha", "Ba"], help="abundances to measure")
+    ap.add_argument("--elements", nargs="+", default=["C"], choices=["C", "Fe", "alpha", "Ba", "Mgb"], help="abundances to measure")
     ap.add_argument("--vary", default="all", choices=["all", "abundance"],
                     help="all: refit everything at each abundance; abundance: keep the initial model and continuum fixed")
     a = ap.parse_args(argv); a.elements = list(dict.fromkeys(a.elements))

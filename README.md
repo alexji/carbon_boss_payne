@@ -67,6 +67,19 @@ The measured abundance has a flat prior over the model range, so your input [Fe/
 (with `vary="abundance"` it still influences the initial model). While Fe, alpha or Ba is measured, [C/Fe] has a
 prior of 0 +/- 1 (`Fitter(cfe_prior=...)`). [alpha/Fe], [C/Fe] and [Ba/Fe] are relative to iron, so a fit of Fe moves all metals together.
 
+### [alpha/Fe] from Mg b only
+
+`element="alpha"` with the default fitter uses every line from 4000 to 5750 A, including the CH band, which depends on [alpha/Fe] through oxygen.
+`Fitter.mgb` fits only 5050-5450 A with its own continuum. The Mg b triplet dominates [alpha/Fe] there, but one [alpha/Fe] still
+scales all alpha elements, so weaker Ca and Ti lines in the range contribute.
+
+```python
+emulator = Emulator("boss_v2_w1000_d3.npz"); fitter, mgb = Fitter(emulator), Fitter.mgb(emulator)
+c = fitter.fit(spec, labels, errors, rv=rv)              # carbon fit = starting point
+m = mgb.fit(spec, labels, errors, rv=rv, element="alpha", initial=c["model"])
+print(m["afe"], m["afe_err"], m["afe_ul95"], m["is_upper_limit"], m["is_lower_limit"])
+```
+
 ## Command line
 
     carbon-boss-payne input.csv output.csv --model boss_v2_w1000_d3.npz --nproc 8
@@ -75,8 +88,8 @@ prior of 0 +/- 1 (`Fitter(cfe_prior=...)`). [alpha/Fe], [C/Fe] and [Ba/Fe] are r
 pinned to its own CPU core (`--threads` for more cores per worker; Linux only). A star that fails gets a message in the
 `error` column and does not stop the run.
 
-Add `--elements C Fe alpha Ba` for more abundances and `--vary abundance` for the second option. Carbon columns keep the names below.
-The others are `feh*`, `afe*`, `bafe*`, each with its own flags and fit quality, e.g. `bafe_is_upper_limit`, `bafe_chi2`, `bafe_fit_Teff`.
+Add `--elements C Fe alpha Ba Mgb` for more abundances and `--vary abundance` for the second option. Carbon columns keep the names below.
+The others are `feh*`, `afe*`, `bafe*`, `mgb*` (Mg b only), each with its own flags and fit quality, e.g. `bafe_is_upper_limit`, `bafe_chi2`, `bafe_fit_Teff`.
 
 ## Input requirements
 
@@ -227,7 +240,38 @@ Real stars: 666 spectra (617 from SEGUE with S/N > 20), `vary="all"`, fitted min
 - Few real stars test barium, mostly metal-rich ones from GALAH, and it comes out about 0.3 high. The offset has not been corrected. All 12 SAGA stars with
   a fitted upper limit have published values below it.
 
-To repeat the synthetic test: `python validation/abundance_recovery.py boss_v2_w1000_d3.npz STORE --out results --nproc 26`. Full tables
+#### Mg b only
+
+`Fitter.mgb`, `vary="all"`, started from the carbon fit (as in the command line). Full output: `validation/results/mgb/summary.txt`.
+
+Synthetic spectra: 400 held-out spectra with -3.6 < [Fe/H] < -1. "Measured" is the fraction not flagged as a limit; the next three columns use those only.
+
+| [Fe/H] | S/N | Measured | Scatter | Median error | Pull width | 95% upper / lower limits that hold |
+|---|---|---|---|---|---|---|
+| -3.6 to -2.5 | 20 | 5% | 0.17 | 0.21 | 0.92 | 94% / 96% |
+| -3.6 to -2.5 | 40 | 20% | 0.15 | 0.14 | 1.18 | 98% / 89% |
+| -3.6 to -2.5 | 80 | 33% | 0.13 | 0.10 | 1.26 | 91% / 91% |
+| -2.5 to -1 | 20 | 23% | 0.12 | 0.13 | 0.92 | 98% / 95% |
+| -2.5 to -1 | 40 | 46% | 0.11 | 0.09 | 1.09 | 96% / 91% |
+| -2.5 to -1 | 80 | 68% | 0.08 | 0.07 | 1.14 | 98% / 95% |
+
+Real stars, against published [Mg/Fe]:
+
+| Reference | Stars | Measured | Median offset | Scatter | Correlation |
+|---|---|---|---|---|---|
+| APOGEE, -1.5 < [Fe/H] < -1 | 73 | 73 | +0.11 | 0.04 | 0.79 |
+| APOGEE, [Fe/H] < -1.5 | 58 | 55 | +0.02 | 0.10 | 0.52 |
+| High resolution, [Fe/H] >= -2.5 | 9 | 3 | | | |
+| High resolution, [Fe/H] < -2.5 | 48 | 2 | | | |
+
+- **Below [Fe/H] = -2.5 this usually gives only a limit**, and often no constraint: 25 of the 48 stars have both limit flags set. Always check
+  `mgb_is_upper_limit` and `mgb_is_lower_limit`. The published [Mg/Fe] lies between `mgb_ll95` and `mgb_ul95` for 96% of the 57 high-resolution stars (90% expected).
+- There are too few high-resolution measurements to test the accuracy of the values themselves at low metallicity.
+- The offset has not been corrected. Against APOGEE it is +0.02 + 0.14 ([Fe/H] + 2); removing that line leaves a scatter of 0.06-0.08.
+  Without the correction, 71% of the APOGEE values lie inside the 90% interval; with it, 92%.
+- At S/N of 40 or more the errors are 10-25% too small.
+
+To repeat the synthetic test of C, Fe, alpha and Ba (it does not include the Mg b fit): `python validation/abundance_recovery.py boss_v2_w1000_d3.npz STORE --out results --nproc 26`. Full tables
 are in `validation/results/abundances_*`.
 
 ### Real stars
