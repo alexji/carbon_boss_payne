@@ -31,3 +31,73 @@ NGC5053 17 measured 9 med 0.17 sc 0.13 err 0.19
   AP>-1.5         n 73 measured 71 both-limits  0 edge  0 | err med 0.13, <.25: 73 | all: +0.02 sc 0.13 | err<.25&in: n 73 +0.02 sc 0.13 pull 0.80 r 0.65 | in 90%: 0.90 (zp 0.95)
    GC-1.5 199 measured 115 median 0.20 sc 0.18 err 0.18 pull 0.92
    GC-2.3 60 measured 23 median 0.23 sc 0.21 err 0.21 pull 0.91
+
+=== Mgbfix (only [alpha/Fe] varied; afix = from the carbon fit, afixin = from the input labels; noise = Mgb, everything varied; *prop = listed errors)
+== noise zero -0.07 {'apogee': 0.84, 'cluster': 0.96, 'highres': 0.62}
+  HR<-2.5         n 48 measured  4 both-limits 15 edge  8 | err med 0.26, <.25: 21 | all: +0.19 sc 0.29 | err<.25&in: n 16 +0.19 sc 0.27 pull 1.30 r -0.12 | in 90%: 0.94 (zp 0.90)
+  HR<-2.5 S/N>40  n 12 measured  3 both-limits  3 edge  0 | err med 0.23, <.25: 7 | all: -0.00 sc 0.30 | err<.25&in: n 7 -0.00 sc 0.16 pull 0.76 r -0.26 | in 90%: 0.83 (zp 0.75)
+  HR>-2.5         n  9 measured  5 both-limits  0 edge  0 | err med 0.22, <.25: 9 | all: +0.04 sc 0.19 | err<.25&in: n 9 +0.04 sc 0.19 pull 0.76 r 0.79 | in 90%: 1.00 (zp 1.00)
+  AP<-1.5         n 58 measured 53 both-limits  0 edge  2 | err med 0.15, <.25: 57 | all: -0.02 sc 0.14 | err<.25&in: n 55 -0.02 sc 0.13 pull 0.76 r 0.32 | in 90%: 0.86 (zp 0.86)
+  AP>-1.5         n 73 measured 71 both-limits  0 edge  0 | err med 0.13, <.25: 73 | all: +0.02 sc 0.13 | err<.25&in: n 73 +0.02 sc 0.13 pull 0.80 r 0.65 | in 90%: 0.90 (zp 0.95)
+   GC-1.5 199 measured 115 median 0.20 sc 0.18 err 0.18 pull 0.92
+   GC-2.3 60 measured 23 median 0.23 sc 0.21 err 0.21 pull 0.91
+== afix zero +0.18 {'apogee': 0.84, 'cluster': 0.96, 'highres': 0.62}
+  HR<-2.5         n 48 measured  5 both-limits  5 edge 20 | err med 0.16, <.25: 35 | all: +0.05 sc 0.27 | err<.25&in: n 16 +0.02 sc 0.17 pull 0.86 r 0.14 | in 90%: 0.71 (zp 0.75)
+  HR<-2.5 S/N>40  n 12 measured  5 both-limits  0 edge  3 | err med 0.13, <.25: 10 | all: -0.04 sc 0.32 | err<.25&in: n 7 -0.13 sc 0.23 pull 1.05 r -0.08 | in 90%: 0.67 (zp 0.50)
+  HR>-2.5         n  9 measured  5 both-limits  0 edge  1 | err med 0.11, <.25: 9 | all: +0.12 sc 0.08 | err<.25&in: n 8 +0.10 sc 0.07 pull 0.47 r 0.92 | in 90%: 0.33 (zp 0.78)
+  AP<-1.5         n 58 measured 54 both-limits  0 edge  1 | err med 0.06, <.25: 58 | all: +0.00 sc 0.10 | err<.25&in: n 57 +0.00 sc 0.10 pull 0.99 r 0.56 | in 90%: 0.26 (zp 0.69)
+  AP>-1.5         n 73 measured 73 both-limits  0 edge  0 | err med 0.05, <.25: 73 | all: +0.01 sc 0.10 | err<.25&in: n 73 +0.01 sc 0.10 pull 1.01 r 0.38 | in 90%: 0.11 (zp 0.63)
+   GC-1.5 199 measured 160 median 0.15 sc 0.11 err 0.09 pull 1.16
+   GC-2.3 60 measured 32 median 0.28 sc 0.21 err 0.13 pull 1.47
+== prop zero -0.06 
+  HR<-2.5         n 48 measured  1 both-limits 28 edge  8 | err med 0.33, <.25: 5 | all: +0.21 sc 0.32 | err<.25&in: n 3 +0.07 sc 0.10 pull 0.50 r nan | in 90%: 0.96 (zp 0.96)
+  HR<-2.5 S/N>40  n 12 measured  1 both-limits  6 edge  0 | err med 0.31, <.25: 3 | all: -0.02 sc 0.32 | err<.25&in: n 3 +0.07 sc 0.10 pull 0.41 r nan | in 90%: 0.92 (zp 0.92)
+  HR>-2.5         n  9 measured  1 both-limits  2 edge  0 | err med 0.28, <.25: 2 | all: +0.09 sc 0.12 | err<.25&in: n 2 +0.12 sc nan pull nan r nan | in 90%: 1.00 (zp 1.00)
+  AP<-1.5         n 58 measured 48 both-limits  0 edge  2 | err med 0.17, <.25: 56 | all: -0.03 sc 0.13 | err<.25&in: n 54 -0.02 sc 0.12 pull 0.65 r 0.35 | in 90%: 0.91 (zp 0.97)
+  AP>-1.5         n 73 measured 70 both-limits  0 edge  0 | err med 0.15, <.25: 73 | all: +0.01 sc 0.12 | err<.25&in: n 73 +0.01 sc 0.12 pull 0.71 r 0.64 | in 90%: 0.92 (zp 0.96)
+   GC-1.5 199 measured 111 median 0.19 sc 0.18 err 0.19 pull 0.86
+   GC-2.3 60 measured 21 median 0.21 sc 0.21 err 0.22 pull 0.85
+== afixprop zero +0.18 {'apogee': 1.0, 'cluster': 1.0, 'highres': 1.0}
+  HR<-2.5         n 48 measured  3 both-limits 20 edge 21 | err med 0.28, <.25: 21 | all: +0.05 sc 0.30 | err<.25&in: n 10 +0.02 sc 0.09 pull 0.46 r -0.01 | in 90%: 0.90 (zp 0.90)
+  HR<-2.5 S/N>40  n 12 measured  3 both-limits  4 edge  4 | err med 0.22, <.25: 7 | all: -0.05 sc 0.30 | err<.25&in: n 4 -0.12 sc 0.17 pull 0.84 r 0.15 | in 90%: 0.75 (zp 0.92)
+  HR>-2.5         n  9 measured  0 both-limits  0 edge  1 | err med 0.18, <.25: 8 | all: +0.12 sc 0.11 | err<.25&in: n 7 +0.12 sc 0.07 pull 0.33 r 0.73 | in 90%: 0.78 (zp 1.00)
+  AP<-1.5         n 58 measured 52 both-limits  0 edge  1 | err med 0.08, <.25: 58 | all: +0.00 sc 0.10 | err<.25&in: n 57 +0.00 sc 0.10 pull 0.87 r 0.56 | in 90%: 0.36 (zp 0.76)
+  AP>-1.5         n 73 measured 73 both-limits  0 edge  0 | err med 0.06, <.25: 73 | all: +0.02 sc 0.10 | err<.25&in: n 73 +0.02 sc 0.10 pull 0.95 r 0.38 | in 90%: 0.14 (zp 0.68)
+   GC-1.5 199 measured 159 median 0.15 sc 0.12 err 0.10 pull 1.10
+   GC-2.3 60 measured 32 median 0.28 sc 0.21 err 0.14 pull 1.34
+== afixin zero +0.03 {'apogee': 0.96, 'cluster': 0.97, 'highres': 0.62}
+  HR<-2.5         n 48 measured 10 both-limits  4 edge 12 | err med 0.18, <.25: 37 | all: +0.15 sc 0.31 | err<.25&in: n 26 +0.14 sc 0.28 pull 1.67 r 0.01 | in 90%: 0.69 (zp 0.73)
+  HR<-2.5 S/N>40  n 12 measured  7 both-limits  0 edge  0 | err med 0.18, <.25: 11 | all: -0.07 sc 0.24 | err<.25&in: n 11 -0.14 sc 0.28 pull 1.44 r -0.20 | in 90%: 0.50 (zp 0.50)
+  HR>-2.5         n  9 measured  8 both-limits  0 edge  0 | err med 0.12, <.25: 9 | all: +0.20 sc 0.15 | err<.25&in: n 9 +0.20 sc 0.15 pull 1.05 r 0.84 | in 90%: 0.56 (zp 0.67)
+  AP<-1.5         n 58 measured 55 both-limits  0 edge  1 | err med 0.07, <.25: 58 | all: -0.02 sc 0.13 | err<.25&in: n 57 -0.02 sc 0.13 pull 1.10 r 0.54 | in 90%: 0.60 (zp 0.67)
+  AP>-1.5         n 73 measured 73 both-limits  0 edge  0 | err med 0.05, <.25: 73 | all: +0.00 sc 0.10 | err<.25&in: n 73 +0.00 sc 0.10 pull 1.00 r 0.52 | in 90%: 0.49 (zp 0.59)
+   GC-1.5 199 measured 164 median 0.12 sc 0.17 err 0.09 pull 1.79
+   GC-2.3 60 measured 43 median 0.24 sc 0.21 err 0.13 pull 1.67
+== noise errors 0
+   -3.6  -2.5 S/N 20 n 117 err 0.35 med -0.03 sc 0.39 | both 62% none 0% | in 90%: 0.91
+   -3.6  -2.5 S/N 40 n 117 err 0.27 med +0.07 sc 0.34 | both 27% none 9% | in 90%: 0.89
+   -3.6  -2.5 S/N 80 n 117 err 0.19 med +0.00 sc 0.19 | both 5% none 22% | in 90%: 0.90
+   -2.5  -1.0 S/N 20 n 283 err 0.28 med -0.02 sc 0.32 | both 30% none 5% | in 90%: 0.92
+   -2.5  -1.0 S/N 40 n 283 err 0.20 med -0.02 sc 0.19 | both 8% none 19% | in 90%: 0.92
+   -2.5  -1.0 S/N 80 n 283 err 0.14 med +0.01 sc 0.12 | both 1% none 43% | in 90%: 0.92
+== afix errors 0
+   -3.6  -2.5 S/N 20 n 117 err 0.31 med -0.06 sc 0.39 | both 37% none 12% | in 90%: 0.85
+   -3.6  -2.5 S/N 40 n 117 err 0.20 med +0.06 sc 0.32 | both 21% none 25% | in 90%: 0.78
+   -3.6  -2.5 S/N 80 n 117 err 0.12 med +0.00 sc 0.14 | both 1% none 38% | in 90%: 0.74
+   -2.5  -1.0 S/N 20 n 283 err 0.19 med +0.01 sc 0.24 | both 15% none 21% | in 90%: 0.80
+   -2.5  -1.0 S/N 40 n 283 err 0.11 med -0.01 sc 0.16 | both 1% none 49% | in 90%: 0.76
+   -2.5  -1.0 S/N 80 n 283 err 0.07 med -0.00 sc 0.10 | both 0% none 68% | in 90%: 0.73
+== afixprop errors 0
+   -3.6  -2.5 S/N 20 n 117 err 0.31 med -0.06 sc 0.39 | both 37% none 11% | in 90%: 0.85
+   -3.6  -2.5 S/N 40 n 117 err 0.20 med +0.06 sc 0.32 | both 21% none 25% | in 90%: 0.78
+   -3.6  -2.5 S/N 80 n 117 err 0.12 med +0.00 sc 0.14 | both 1% none 38% | in 90%: 0.75
+   -2.5  -1.0 S/N 20 n 283 err 0.19 med +0.01 sc 0.24 | both 15% none 20% | in 90%: 0.80
+   -2.5  -1.0 S/N 40 n 283 err 0.11 med -0.01 sc 0.16 | both 1% none 49% | in 90%: 0.76
+   -2.5  -1.0 S/N 80 n 283 err 0.07 med -0.00 sc 0.10 | both 0% none 68% | in 90%: 0.73
+== afixin errors 0
+   -3.6  -2.5 S/N 20 n 117 err 0.30 med -0.09 sc 0.47 | both 38% none 7% | in 90%: 0.80
+   -3.6  -2.5 S/N 40 n 117 err 0.21 med +0.10 sc 0.34 | both 19% none 23% | in 90%: 0.72
+   -3.6  -2.5 S/N 80 n 117 err 0.12 med +0.01 sc 0.23 | both 0% none 32% | in 90%: 0.63
+   -2.5  -1.0 S/N 20 n 283 err 0.19 med -0.02 sc 0.36 | both 16% none 19% | in 90%: 0.72
+   -2.5  -1.0 S/N 40 n 283 err 0.11 med -0.02 sc 0.24 | both 1% none 40% | in 90%: 0.68
+   -2.5  -1.0 S/N 80 n 283 err 0.07 med -0.03 sc 0.21 | both 0% none 60% | in 90%: 0.52

@@ -212,12 +212,16 @@ def test_cli(files, tmp_path):
     assert r[0]["error"] == "" and abs(float(r[0]["cfe"]) - 0.8) < 0.5 and "FileNotFoundError" in r[1]["error"]
     assert not any(k.startswith(("feh", "afe", "bafe")) for k in r[0])
     for vary in ("all", "abundance"):
-        cli.main([str(tmp_path / "in.csv"), str(tmp_path / "o2.csv"), "--model", str(files / "one.npz"), "--elements", "Ba", "C", "Fe", "alpha", "Mgb", "--vary", vary]
-                 + ["--measure-noise"] * (vary == "all"))
+        cli.main([str(tmp_path / "in.csv"), str(tmp_path / "o2.csv"), "--model", str(files / "one.npz"), "--elements", "Ba", "C", "Fe", "alpha", "Mgb", "Mgbfix", "--vary", vary]
+                 + ["--measure-noise"])
         q = list(csv.DictReader(open(tmp_path / "o2.csv")))
         assert q[0]["error"] == "" and abs(float(q[0]["feh"]) + 2) < 0.5 and q[0]["bafe_is_upper_limit"] in ("True", "False") and all(v != "" for k, v in q[0].items() if k != "error")
         assert -0.4 <= float(q[0]["mgb"]) <= 0.8 and q[0]["mgb_is_upper_limit"] in ("True", "False") and float(q[0]["mgb_dof"]) < float(q[0]["afe_dof"]) / 3
-        assert float(q[0]["mgb_noise_scale"]) <= 1 and (vary == "all" or float(q[0]["mgb_noise_scale"]) == 1)
+        assert 0.3 <= float(q[0]["mgb_noise_scale"]) < 1 and q[0]["mgbfix_noise_scale"] == q[0]["mgb_noise_scale"]
+        same = q[0]["mgbfix"] == q[0]["mgb"] and q[0]["mgbfix_err"] == q[0]["mgb_err"]; assert same == (vary == "abundance")
+        fix = {k: v for k, v in q[0].items() if k.startswith("mgbfix")}; assert len(fix) > 20
+        if vary == "all": first = fix
+        else: assert fix == first                                              # Mgbfix is the same whatever --vary says
         if vary == "all": assert all(q[0][k] == r[0][k] for k in r[0])         # carbon does not depend on the other elements
 
     with pytest.raises(SystemExit): cli.main([str(tmp_path / "in.csv"), str(tmp_path / "o3.csv"), "--model", str(files / "one.npz"), "--measure-noise"])

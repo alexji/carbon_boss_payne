@@ -86,7 +86,12 @@ emulator = Emulator("boss_v2_w1000_d3.npz"); fitter, mgb = Fitter(emulator), Fit
 c = fitter.fit(spec, labels, errors, rv=rv)              # carbon fit = starting point
 m = mgb.fit(spec, labels, errors, rv=rv, element="alpha", initial=c["model"])
 print(m["afe"], m["afe_err"], m["afe_ul95"], m["is_upper_limit"], m["is_lower_limit"])
+x = mgb.fit(spec, labels, errors, rv=rv, element="alpha", initial=c["model"], vary="abundance")      # only [alpha/Fe] varies
 ```
+
+**Optional: vary only [alpha/Fe].** With `vary="abundance"` (command line: `--elements Mgbfix`, columns `mgbfix*`; can be combined with `Mgb`) the other labels, the
+velocity and the continuum stay at the initial model. It takes about 0.07 s per star instead of 0.24 s, after the carbon fit (1.1 s). Its errors are conditional
+on the initial model and too small as total errors; see the accuracy section.
 
 ## Command line
 
@@ -96,8 +101,8 @@ print(m["afe"], m["afe_err"], m["afe_ul95"], m["is_upper_limit"], m["is_lower_li
 pinned to its own CPU core (`--threads` for more cores per worker; Linux only). A star that fails gets a message in the
 `error` column and does not stop the run.
 
-Add `--elements C Fe alpha Ba Mgb` for more abundances and `--vary abundance` for the second option. `--measure-noise` applies to `Mgb` only. Carbon columns keep the names below.
-The others are `feh*`, `afe*`, `bafe*`, `mgb*` (Mg b only), each with its own flags and fit quality, e.g. `bafe_is_upper_limit`, `bafe_chi2`, `bafe_fit_Teff`.
+Add `--elements C Fe alpha Ba Mgb Mgbfix` for more abundances and `--vary abundance` for the second option. `--measure-noise` applies to `Mgb` and `Mgbfix` only. Carbon columns keep the names below.
+The others are `feh*`, `afe*`, `bafe*`, `mgb*` (Mg b only), `mgbfix*` (Mg b only, everything else fixed), each with its own flags and fit quality, e.g. `bafe_is_upper_limit`, `bafe_chi2`, `bafe_fit_Teff`.
 
 ## Input requirements
 
@@ -278,6 +283,19 @@ Real stars against published [Mg/Fe], limits included, after subtracting the med
 - Continuum placement matters: with the other labels fixed, a 2% error in the surrounding continuum moved [alpha/Fe] by 0.2-0.6 in two real spectra.
 - Effect of `measure_noise` on the 48 high-resolution stars below -2.5: median error 0.33 without, 0.26 with; no constraint 28 without, 15 with; limit on one side only
   19 without, 29 with; no flag 1 without, 4 with. Most stay flagged because the model stops at [alpha/Fe] = +0.8, within 2 sigma of typical values.
+- **Only [alpha/Fe] varied (`Mgbfix`), same stars and settings.** Each entry: `Mgb` / `Mgbfix`; real stars after subtracting each version's own median APOGEE offset,
+  which is -0.07 / **+0.18**:
+
+  | Sample | Median error | Scatter | True or published value inside the 90% interval |
+  |---|---|---|---|
+  | Synthetic, [Fe/H] < -2.5, S/N 40 | 0.27 / 0.20 | 0.30 / 0.28 | 89% / 78% |
+  | Synthetic, [Fe/H] > -2.5, S/N 40 | 0.20 / 0.11 | 0.19 / 0.16 | 92% / 76% |
+  | APOGEE, -1.5 < [Fe/H] < -1 | 0.13 / 0.05 | 0.13 / 0.10 | 95% / 63% |
+  | APOGEE, [Fe/H] < -1.5 | 0.15 / 0.06 | 0.14 / 0.10 | 86% / 69% |
+  | High resolution, [Fe/H] < -2.5 | 0.26 / 0.16 | 0.29 / 0.27 | 90% / 75% |
+
+  In the last sample 20 of 48 stars end at the edge of the model range, against 8 with `Mgb`. Without the offset correction the published value is inside
+  the interval for only 11-26% of the APOGEE stars.
 - The listed errors of the SDSS-V spectra tested here are too large: median `noise_scale` 0.61. For SEGUE it is about 0.85-0.95.
 
 To repeat the synthetic test of C, Fe, alpha and Ba (it does not include the Mg b fit): `python validation/abundance_recovery.py boss_v2_w1000_d3.npz STORE --out results --nproc 26`. Full tables

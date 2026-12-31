@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "carbon_boss_payne"
-version = "0.5.2"
+version = "0.5.3"
 description = "Carbon abundances from SDSS BOSS/SEGUE spectra with a JAX neural-network spectral emulator"
 readme = "README.md"
 requires-python = ">=3.9"

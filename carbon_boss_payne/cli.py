@@ -4,10 +4,12 @@ in the same frame as the wavelengths: heliocentric/barycentric for SDSS coadds).
 --elements C Fe alpha Ba measures several abundances. Carbon columns have no prefix (cfe, cfe_err, is_upper_limit, chi2, ...);
 the others are feh*, afe*, bafe*, with their own flags and fit quality (bafe_is_upper_limit, bafe_chi2, ...).
 --elements Mgb adds mgb*: [alpha/Fe] from the Mg b triplet, 5150-5200 A, with a local continuum.
---measure-noise reduces the listed errors in the Mgb fit to the scatter around the lines (column mgb_noise_scale)."""
+--elements Mgbfix adds mgbfix*: the same, but only [alpha/Fe] varies; everything else stays at the carbon fit.
+--measure-noise reduces the listed errors in the Mgb and Mgbfix fits to the scatter around the lines (column mgb_noise_scale or mgbfix_noise_scale)."""
 import argparse, csv, os
 from multiprocessing import get_context
 
+MGB_ELEMENTS = {"Mgb": "mgb", "Mgbfix": "mgbfix"}         # name -> output columns
 VALUE = ["", "_lo", "_hi", "_err", "_ul95", "_ll95"]
 KEYS = ["is_upper_limit", "is_lower_limit", "extrapolated", "cfe_ceiling", "chi2", "dof", "snr", "rv", "input_outside_grid",
         "converged"]
@@ -23,16 +25,16 @@ def _init(model, cores, elements, vary, measure_noise=False):
         i = cores.get(); os.sched_setaffinity(0, i)
     from . import Emulator, Fitter
     emulator = Emulator(model); FIT = Fitter(emulator)
-    MGB = Fitter.mgb(emulator, measure_noise=measure_noise) if "Mgb" in elements else None
+    MGB = Fitter.mgb(emulator, measure_noise=measure_noise) if set(MGB_ELEMENTS) & set(elements) else None
 
 
 def _columns(element):
     """(name in the output file, name in the result) of every column of one element."""
     from .fit import ELEMENTS, others
     from .model import LABELS
-    j, key = ELEMENTS["alpha" if element == "Mgb" else element]; name = "mgb" if element == "Mgb" else key
+    j, key = ELEMENTS["alpha" if element in MGB_ELEMENTS else element]; name = MGB_ELEMENTS.get(element, key)
     pre = "" if element == "C" else name + "_"
-    return ([(name + v, key + v) for v in VALUE] + [(pre + k, k) for k in KEYS + ["noise_scale"] * (element == "Mgb")], [(pre + "fit_" + LABELS[i], LABELS[i]) for i in others(j)])
+    return ([(name + v, key + v) for v in VALUE] + [(pre + k, k) for k in KEYS + ["noise_scale"] * (element in MGB_ELEMENTS)], [(pre + "fit_" + LABELS[i], LABELS[i]) for i in others(j)])
 
 
 def _run(row):
@@ -44,7 +46,7 @@ def _run(row):
         rv = float(row["rv"]); first = FIT.fit(*a, rv=rv)         # carbon fit = initial model for everything else
         for el in elements:
             if (el, vary) == ("C", "all"): r = first
-            elif el == "Mgb": r = MGB.fit(*a, rv=rv, element="alpha", vary=vary, initial=first["model"])
+            elif el in MGB_ELEMENTS: r = MGB.fit(*a, rv=rv, element="alpha", vary="abundance" if el == "Mgbfix" else vary, initial=first["model"])
             else: r = FIT.fit(*a, rv=rv, element=el, vary=vary, initial=first["model"])
             cols, fitted = _columns(el)
             out.update({c: r[k] for c, k in cols}); out.update({c: r["labels"][k] for c, k in fitted})
@@ -60,13 +62,13 @@ def main(argv=None):
     ap.add_argument("--model", help="network weights (.npz); default: $CARBON_BOSS_PAYNE_MODEL")
     ap.add_argument("--nproc", type=int, default=1, help="number of worker processes")
     ap.add_argument("--threads", type=int, default=1, help="CPU cores per worker (Linux)")
-    ap.add_argument("--elements", nargs="+", default=["C"], choices=["C", "Fe", "alpha", "Ba", "Mgb"], help="abundances to measure")
+    ap.add_argument("--elements", nargs="+", default=["C"], choices=["C", "Fe", "alpha", "Ba", *MGB_ELEMENTS], help="abundances to measure")
     ap.add_argument("--vary", default="all", choices=["all", "abundance"],
                     help="all: refit everything at each abundance; abundance: keep the initial model and continuum fixed")
     ap.add_argument("--measure-noise", action="store_true",
-                    help="Mgb only: scale the listed errors down to the scatter of the pixels around the lines")
+                    help="Mgb and Mgbfix only: scale the listed errors down to the scatter of the pixels around the lines")
     a = ap.parse_args(argv); a.elements = list(dict.fromkeys(a.elements))
-    if a.measure_noise and "Mgb" not in a.elements: ap.error("--measure-noise only affects the Mg b fit; add Mgb to --elements")
+    if a.measure_noise and not set(MGB_ELEMENTS) & set(a.elements): ap.error("--measure-noise only affects the Mg b fits; add Mgb or Mgbfix to --elements")
     try:
         model = find_model(a.model)
     except FileNotFoundError as e:
