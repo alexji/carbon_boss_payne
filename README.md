@@ -74,12 +74,15 @@ prior of 0 +/- 1 (`Fitter(cfe_prior=...)`). [alpha/Fe], [C/Fe] and [Ba/Fe] are r
 
 1. An order-5 continuum is refitted to 5050-5450 A **without** 5150-5200 A, using the initial model. Its uncertainty is carried into the result
    (`fix_continuum=True` turns that off; it makes little difference).
-2. The same pixels show how large the noise really is. If they scatter less than the listed errors, the errors are reduced (`noise_scale`; `measure_noise=False` turns
-   it off). An allowance is made for correlated pixels.
-3. [alpha/Fe] is fitted to 5150-5200 A only (rest frame, vacuum), with the usual priors on the other labels.
+2. [alpha/Fe] is fitted to 5150-5200 A only (rest frame, vacuum), with the usual priors on the other labels.
+
+**Optional: errors from the data.** If the listed errors are too large, results turn into limits too easily. With `Fitter.mgb(emulator, measure_noise=True)`
+(command line: `--measure-noise`) the scatter of the continuum pixels about the model sets one scale factor for the listed errors, applied to the
+continuum and the Mg b fit. It includes an allowance for correlated pixels, lies between 0.3 and 1 (errors are never increased) and is returned as
+`noise_scale` (`mgb_noise_scale` in the output file; 1 when the option is off).
 
 ```python
-emulator = Emulator("boss_v2_w1000_d3.npz"); fitter, mgb = Fitter(emulator), Fitter.mgb(emulator)
+emulator = Emulator("boss_v2_w1000_d3.npz"); fitter, mgb = Fitter(emulator), Fitter.mgb(emulator)     # or Fitter.mgb(emulator, measure_noise=True)
 c = fitter.fit(spec, labels, errors, rv=rv)              # carbon fit = starting point
 m = mgb.fit(spec, labels, errors, rv=rv, element="alpha", initial=c["model"])
 print(m["afe"], m["afe_err"], m["afe_ul95"], m["is_upper_limit"], m["is_lower_limit"])
@@ -93,7 +96,7 @@ print(m["afe"], m["afe_err"], m["afe_ul95"], m["is_upper_limit"], m["is_lower_li
 pinned to its own CPU core (`--threads` for more cores per worker; Linux only). A star that fails gets a message in the
 `error` column and does not stop the run.
 
-Add `--elements C Fe alpha Ba Mgb` for more abundances and `--vary abundance` for the second option. Carbon columns keep the names below.
+Add `--elements C Fe alpha Ba Mgb` for more abundances and `--vary abundance` for the second option. `--measure-noise` applies to `Mgb` only. Carbon columns keep the names below.
 The others are `feh*`, `afe*`, `bafe*`, `mgb*` (Mg b only), each with its own flags and fit quality, e.g. `bafe_is_upper_limit`, `bafe_chi2`, `bafe_fit_Teff`.
 
 ## Input requirements
@@ -247,7 +250,7 @@ Real stars: 666 spectra (617 from SEGUE with S/N > 20), `vary="all"`, fitted min
 
 #### Mg b only
 
-`Fitter.mgb`, `vary="all"`, started from the carbon fit (as in the command line). Details: `validation/results/mgb/summary.txt`.
+`Fitter.mgb` with `measure_noise=True`, `vary="all"`, started from the carbon fit (as in the command line). Details: `validation/results/mgb/summary.txt`.
 
 Synthetic spectra: 400 held-out spectra with -3.6 < [Fe/H] < -1, limits included.
 
@@ -273,6 +276,8 @@ Real stars against published [Mg/Fe], limits included, after subtracting the med
 - Why a visible line gives a weak constraint: at [Fe/H] = -3 (5100 K giant, BOSS resolution) a full dex in [Mg/Fe] changes the equivalent widths by 54 mA of 303
   (the line near 5169 A, mostly iron), 87 of 186 (5174 A) and 162 of 199 (5185 A).
 - Continuum placement matters: with the other labels fixed, a 2% error in the surrounding continuum moved [alpha/Fe] by 0.2-0.6 in two real spectra.
+- Effect of `measure_noise` on the 48 high-resolution stars below -2.5: median error 0.33 without, 0.26 with; no constraint 28 without, 15 with; limit on one side only
+  19 without, 29 with; no flag 1 without, 4 with. Most stay flagged because the model stops at [alpha/Fe] = +0.8, within 2 sigma of typical values.
 - The listed errors of the SDSS-V spectra tested here are too large: median `noise_scale` 0.61. For SEGUE it is about 0.85-0.95.
 
 To repeat the synthetic test of C, Fe, alpha and Ba (it does not include the Mg b fit): `python validation/abundance_recovery.py boss_v2_w1000_d3.npz STORE --out results --nproc 26`. Full tables

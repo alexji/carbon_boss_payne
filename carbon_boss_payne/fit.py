@@ -27,12 +27,14 @@ MGB_RANGE, MGB_WINDOW = (5050., 5450.), (5150., 5200.)     # local continuum; Mg
 class Fitter:
     def __init__(self, emulator, wrange=(4000., 5750.), mask=CN_MASK, sky=SKY_MASK, order=16, cfe=None, grids=None,
                  model_err=0.005, niter=20, ba_prior=(0.0, 0.7), cfe_prior=(0.0, 1.0), sigma_v_max=130., sigma_v_min=45.,
-                 window=None, fix_continuum=False, measure_noise=True):
+                 window=None, fix_continuum=False, measure_noise=False):
         """cfe: coarse grid of [C/Fe]; grids: the same for any element, e.g. {"Ba": values}. Default: every 0.2 dex.
         ba_prior, cfe_prior: mean and sigma for [Ba/Fe] and [C/Fe] while another abundance is measured.
         window: (lo, hi) in the rest frame. Only these pixels are fitted. The other pixels of wrange set the continuum: it is
             refitted to them with the initial model, and its uncertainty enters the fit unless fix_continuum=True.
-        measure_noise: with a window, reduce the listed noise if the other pixels scatter less about the model than it says."""
+        measure_noise: with a window, reduce the listed noise if the other pixels scatter less about the model than it says
+            (output noise_scale, 0.3 to 1; never increased)."""
+        if measure_noise and not window: raise ValueError("measure_noise needs a window, e.g. Fitter.mgb(emulator, measure_noise=True)")
         self.window, self.fix_continuum, self.measure_noise = window, fix_continuum, measure_noise
         self.nextra = order + 1 if window else 0          # rows added to the data for the continuum, see _local
         self.wrange, self.mask, self.sky = tuple(wrange), tuple(mask), tuple(sky)
@@ -67,7 +69,7 @@ class Fitter:
     @classmethod
     def mgb(cls, emulator, **kwargs):
         """Fitter for [alpha/Fe] from the Mg b triplet, 5150-5200 A, after refitting an order-5 continuum to the rest of
-        5050-5450 A. Use element="alpha"."""
+        5050-5450 A. Use element="alpha". measure_noise=True also rescales the listed errors to the scatter found there."""
         return cls(emulator, **{"wrange": MGB_RANGE, "order": 5, "window": MGB_WINDOW, **kwargs})
 
     # --- core -----------------------------------------------------------------------------------------------------

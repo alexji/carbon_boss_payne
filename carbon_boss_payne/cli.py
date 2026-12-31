@@ -3,7 +3,8 @@ input.csv columns: path,teff,logg,feh,afe,e_teff,e_logg,e_feh,e_afe,rv   (extra 
 in the same frame as the wavelengths: heliocentric/barycentric for SDSS coadds).
 --elements C Fe alpha Ba measures several abundances. Carbon columns have no prefix (cfe, cfe_err, is_upper_limit, chi2, ...);
 the others are feh*, afe*, bafe*, with their own flags and fit quality (bafe_is_upper_limit, bafe_chi2, ...).
---elements Mgb adds mgb*: [alpha/Fe] from the Mg b triplet, 5150-5200 A, with a local continuum."""
+--elements Mgb adds mgb*: [alpha/Fe] from the Mg b triplet, 5150-5200 A, with a local continuum.
+--measure-noise reduces the listed errors in the Mgb fit to the scatter around the lines (column mgb_noise_scale)."""
 import argparse, csv, os
 from multiprocessing import get_context
 
@@ -14,7 +15,7 @@ INPUT = ["path", "teff", "logg", "feh", "afe", "e_teff", "e_logg", "e_feh", "e_a
 FIT = MGB = OPT = None
 
 
-def _init(model, cores, elements, vary):
+def _init(model, cores, elements, vary, measure_noise=False):
     """Pin each worker to its own cores. JAX sizes its thread pool from the CPU affinity when it first computes."""
     global FIT, MGB, OPT
     OPT = elements, vary
@@ -22,7 +23,7 @@ def _init(model, cores, elements, vary):
         i = cores.get(); os.sched_setaffinity(0, i)
     from . import Emulator, Fitter
     emulator = Emulator(model); FIT = Fitter(emulator)
-    MGB = Fitter.mgb(emulator) if "Mgb" in elements else None
+    MGB = Fitter.mgb(emulator, measure_noise=measure_noise) if "Mgb" in elements else None
 
 
 def _columns(element):
@@ -62,7 +63,10 @@ def main(argv=None):
     ap.add_argument("--elements", nargs="+", default=["C"], choices=["C", "Fe", "alpha", "Ba", "Mgb"], help="abundances to measure")
     ap.add_argument("--vary", default="all", choices=["all", "abundance"],
                     help="all: refit everything at each abundance; abundance: keep the initial model and continuum fixed")
+    ap.add_argument("--measure-noise", action="store_true",
+                    help="Mgb only: scale the listed errors down to the scatter of the pixels around the lines")
     a = ap.parse_args(argv); a.elements = list(dict.fromkeys(a.elements))
+    if a.measure_noise and "Mgb" not in a.elements: ap.error("--measure-noise only affects the Mg b fit; add Mgb to --elements")
     try:
         model = find_model(a.model)
     except FileNotFoundError as e:
@@ -81,7 +85,7 @@ def main(argv=None):
         for i in range(a.nproc): cores.put(cpu[i * n:(i + 1) * n])
     fields = ["path"] + [c for el in a.elements for part in _columns(el) for c, _ in part] + ["error"]
     bad = 0
-    with open(a.output, "w", newline="") as f, ctx.Pool(a.nproc, _init, (model, cores, a.elements, a.vary)) as pool:
+    with open(a.output, "w", newline="") as f, ctx.Pool(a.nproc, _init, (model, cores, a.elements, a.vary, a.measure_noise)) as pool:
         w = csv.DictWriter(f, fields); w.writeheader()
         for r in pool.imap(_run, rows):
             bad += bool(r["error"]); w.writerow(r); f.flush()

@@ -137,7 +137,7 @@ def test_fixed_model_chi2(files):
 
 def test_mgb(files):
     """Only 5150-5200 A is fitted; the rest of 5050-5450 A sets the continuum and the noise level."""
-    e = Emulator(files / "one.npz"); f = Fitter.mgb(e, measure_noise=False); s = star(e, TRUTH, snr=200); a = ([5080., 2.15, -1.9, 0.25], [80., 0.15, 0.1, 0.05])
+    e = Emulator(files / "one.npz"); f = Fitter.mgb(e); s = star(e, TRUTH, snr=200); a = ([5080., 2.15, -1.9, 0.25], [80., 0.15, 0.1, 0.05])
     init = dict(zip(LABELS + ("rv",), TRUTH + [80.])); fit = lambda f, s, **k: f.fit(s, *a, rv=80., element="alpha", **{"initial": init, **k})
     r = fit(f, s); rest = s["wave"] / (1 + 80. / C_KMS); inside = (rest > 5150) & (rest < 5200)
     assert r["converged"] and abs(r["afe"] - TRUTH[3]) < 4 * r["afe_err"] and -0.35 < r["afe"] < 0.75 and r["dof"] == inside.sum() - 1
@@ -145,10 +145,11 @@ def test_mgb(files):
     assert fit(f, change((s["wave"] < 5050) | (s["wave"] > 5450), 0.1))["afe"] == r["afe"]         # not used at all
     c = 1 + (s["wave"] - 5250) / 1000; tilt = fit(f, {**change(True, c), "ivar": s["ivar"] / c ** 2}); assert abs(tilt["afe"] - r["afe"]) < 0.1 * r["afe_err"]
     one = [fit(f, x, vary="abundance")["afe"] for x in (s, change(~inside, 0.98))]; assert abs(one[1] - one[0]) > 0.1    # the continuum comes from outside
-    fixed = fit(Fitter.mgb(e, measure_noise=False, fix_continuum=True), s); assert fixed["afe_err"] <= r["afe_err"] * 1.02
+    fixed = fit(Fitter.mgb(e, fix_continuum=True), s); assert fixed["afe_err"] <= r["afe_err"] * 1.02
     assert np.isfinite(fit(f, s, vary="abundance")["afe"]) and np.isfinite(fit(f, s, initial=None)["afe"])
     # listed errors twice too large: found from the other pixels
-    s = star(e, TRUTH, snr=50); n = Fitter.mgb(e); good, big = fit(n, s), fit(n, {**s, "ivar": np.asarray(s["ivar"]) / 4})
+    assert r["noise_scale"] == 1
+    s = star(e, TRUTH, snr=50); n = Fitter.mgb(e, measure_noise=True); good, big = fit(n, s), fit(n, {**s, "ivar": np.asarray(s["ivar"]) / 4})
     assert good["noise_scale"] > 0.8 and 0.4 < big["noise_scale"] < 0.7 and big["afe_err"] < fit(f, {**s, "ivar": np.asarray(s["ivar"]) / 4})["afe_err"]
     with pytest.raises(ValueError, match="window"): fit(f, {**s, "ivar": np.where(inside, 0., s["ivar"])})
 
@@ -158,6 +159,7 @@ def test_bad_options(files):
     with pytest.raises(ValueError, match="element"): f.fit(*a, rv=80., element="Eu")
     with pytest.raises(ValueError, match="vary"): f.fit(*a, rv=80., vary="none")
     with pytest.raises(ValueError, match="grids"): Fitter(e, grids={"Eu": [0, 1, 2, 3]})
+    with pytest.raises(ValueError, match="window"): Fitter(e, measure_noise=True)
     with pytest.raises(ValueError, match="bafe"): Fitter(e, grids={"Ba": [0, 1, 2, 9]})
 
 
@@ -210,11 +212,15 @@ def test_cli(files, tmp_path):
     assert r[0]["error"] == "" and abs(float(r[0]["cfe"]) - 0.8) < 0.5 and "FileNotFoundError" in r[1]["error"]
     assert not any(k.startswith(("feh", "afe", "bafe")) for k in r[0])
     for vary in ("all", "abundance"):
-        cli.main([str(tmp_path / "in.csv"), str(tmp_path / "o2.csv"), "--model", str(files / "one.npz"), "--elements", "Ba", "C", "Fe", "alpha", "Mgb", "--vary", vary])
+        cli.main([str(tmp_path / "in.csv"), str(tmp_path / "o2.csv"), "--model", str(files / "one.npz"), "--elements", "Ba", "C", "Fe", "alpha", "Mgb", "--vary", vary]
+                 + ["--measure-noise"] * (vary == "all"))
         q = list(csv.DictReader(open(tmp_path / "o2.csv")))
         assert q[0]["error"] == "" and abs(float(q[0]["feh"]) + 2) < 0.5 and q[0]["bafe_is_upper_limit"] in ("True", "False") and all(v != "" for k, v in q[0].items() if k != "error")
         assert -0.4 <= float(q[0]["mgb"]) <= 0.8 and q[0]["mgb_is_upper_limit"] in ("True", "False") and float(q[0]["mgb_dof"]) < float(q[0]["afe_dof"]) / 3
+        assert float(q[0]["mgb_noise_scale"]) <= 1 and (vary == "all" or float(q[0]["mgb_noise_scale"]) == 1)
         if vary == "all": assert all(q[0][k] == r[0][k] for k in r[0])         # carbon does not depend on the other elements
+
+    with pytest.raises(SystemExit): cli.main([str(tmp_path / "in.csv"), str(tmp_path / "o3.csv"), "--model", str(files / "one.npz"), "--measure-noise"])
 
 
 @pytest.mark.skipif(not os.environ.get(ENV), reason=f"{ENV} not set")
